@@ -6,6 +6,37 @@ import java.util.UUID
 
 enum class AccountStatus { UNKNOWN, VALID, EXPIRED }
 
+/** One Personal or Brand channel identity under a Google login (BitChord model). */
+data class YtProfile(
+    val id: String,
+    val name: String = "",
+    val handle: String = "",
+    val pageId: String = "",
+    val dataSyncId: String = "",
+    val isBrand: Boolean = false,
+    val isSelected: Boolean = false,
+    val thumbnailUrl: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id); put("name", name); put("handle", handle)
+        put("pageId", pageId); put("dataSyncId", dataSyncId)
+        put("isBrand", isBrand); put("isSelected", isSelected); put("thumbnailUrl", thumbnailUrl)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject): YtProfile = YtProfile(
+            id = o.optString("id"),
+            name = o.optString("name"),
+            handle = o.optString("handle"),
+            pageId = o.optString("pageId"),
+            dataSyncId = o.optString("dataSyncId"),
+            isBrand = o.optBoolean("isBrand", false),
+            isSelected = o.optBoolean("isSelected", false),
+            thumbnailUrl = o.optString("thumbnailUrl"),
+        )
+    }
+}
+
 data class GoogleAccount(
     val id: String = UUID.randomUUID().toString(),
     var name: String = "",
@@ -17,10 +48,22 @@ data class GoogleAccount(
     var authUser: String = "0",
     var pageId: String = "",
     var status: AccountStatus = AccountStatus.UNKNOWN,
+    var profiles: List<YtProfile> = emptyList(),
+    var activeProfileId: String? = null,
     var lastValidatedAt: Long = 0L,
     val createdAt: Long = System.currentTimeMillis(),
 ) {
     val displayName: String get() = name.ifBlank { email }.ifBlank { handle }.ifBlank { "Google account" }
+
+    val activeProfile: YtProfile?
+        get() = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.firstOrNull()
+
+    /** dataSyncId to copy for the active channel (brand pages differ from personal). */
+    val effectiveDataSyncId: String
+        get() = activeProfile?.dataSyncId?.ifBlank { null } ?: dataSyncId
+
+    val effectivePageId: String
+        get() = activeProfile?.pageId?.ifBlank { null } ?: pageId
     val initials: String
         get() = displayName.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
             .take(2).joinToString("") { it.first().uppercase() }.ifBlank { "G" }
@@ -29,6 +72,8 @@ data class GoogleAccount(
         put("id", id); put("name", name); put("email", email); put("handle", handle)
         put("cookie", cookie); put("visitorData", visitorData); put("dataSyncId", dataSyncId)
         put("authUser", authUser); put("pageId", pageId); put("status", status.name)
+        put("profiles", JSONArray().also { arr -> profiles.forEach { arr.put(it.toJson()) } })
+        put("activeProfileId", activeProfileId ?: "")
         put("lastValidatedAt", lastValidatedAt); put("createdAt", createdAt)
     }
 
@@ -42,6 +87,11 @@ data class GoogleAccount(
             pageId = o.optString("pageId"),
             status = runCatching { AccountStatus.valueOf(o.optString("status", "UNKNOWN")) }
                 .getOrDefault(AccountStatus.UNKNOWN),
+            profiles = buildList {
+                val arr = o.optJSONArray("profiles") ?: JSONArray()
+                for (i in 0 until arr.length()) add(YtProfile.fromJson(arr.getJSONObject(i)))
+            },
+            activeProfileId = o.optString("activeProfileId").ifBlank { null },
             lastValidatedAt = o.optLong("lastValidatedAt", 0L),
             createdAt = o.optLong("createdAt", System.currentTimeMillis()),
         )

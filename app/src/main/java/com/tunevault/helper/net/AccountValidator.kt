@@ -3,6 +3,16 @@ package com.tunevault.helper.net
 import com.tunevault.helper.auth.CookieParser
 import com.tunevault.helper.auth.Sapisid
 import com.tunevault.helper.model.GoogleAccount
+import com.tunevault.helper.model.YtProfile
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -97,6 +107,127 @@ object AccountValidator {
         } finally {
             conn.disconnect()
         }
+    }
+
+    data class ProfilesResult(val profiles: List<YtProfile>, val email: String = "")
+
+    /**
+     * Enumerates the account's channels via innertubex's accountsList call:
+     * POST account/accounts_list with the channel-switcher circumstance.
+     * Returns null on any transport/HTTP failure (caller keeps old profiles).
+     */
+    fun fetchProfiles(account: GoogleAccount): ProfilesResult? {
+        val sapisid = CookieParser.sapisid(account.cookie) ?: return null
+        val body = buildString {
+            append("{\"context\":{\"client\":{\"clientName\":\"WEB_REMIX\",\"clientVersion\":\"")
+            append(CLIENT_VERSION)
+            append("\",\"hl\":\"en\",\"gl\":\"US\"")
+            if (account.visitorData.isNotBlank()) append(",\"visitorData\":\"").append(account.visitorData).append("\"")
+            append("}},")
+            append("\"requestType\":\"ACCOUNTS_LIST_REQUEST_TYPE_CHANNEL_SWITCHER\",")
+            append("\"callCircumstance\":\"SWITCHING_USERS_FULL\"}")
+        }
+        val conn = try {
+            (URL("https://music.youtube.com/youtubei/v1/account/accounts_list?key=$API_KEY&prettyPrint=false")
+                .openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                instanceFollowRedirects = false
+                connectTimeout = 15_000
+                readTimeout = 15_000
+                setRequestProperty("User-Agent", USER_AGENT)
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("X-Goog-Api-Format-Version", "1")
+                setRequestProperty("X-YouTube-Client-Name", "67")
+                setRequestProperty("X-YouTube-Client-Version", CLIENT_VERSION)
+                setRequestProperty("Origin", Sapisid.ORIGIN)
+                setRequestProperty("X-Origin", Sapisid.ORIGIN)
+                setRequestProperty("Referer", "https://music.youtube.com/")
+                setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+                if (account.visitorData.isNotBlank()) setRequestProperty("X-Goog-Visitor-Id", account.visitorData)
+                setRequestProperty("X-Goog-AuthUser", account.authUser.ifBlank { "0" })
+                setRequestProperty("Cookie", account.cookie)
+                setRequestProperty("Authorization", Sapisid.authorizationHeader(sapisid))
+                doOutput = true
+            }
+        } catch (e: Exception) {
+            return null
+        }
+        return try {
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            if (conn.responseCode != 200) return null
+            parseProfiles(conn.inputStream.bufferedReader().use { it.readText() })
+        } catch (e: Exception) {
+            null
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /**
+     * Parses an accounts_list response. Walks every nested object looking for
+     * accountItem/accountItemRenderer nodes (both popup and channel-switcher
+     * shapes exist in the wild), mirroring innertubex's AccountsListResponse.
+     */
+    fun parseProfiles(json: String): ProfilesResult {
+        val root = Json.parseToJsonElement(json).jsonObject
+        val profiles = mutableListOf<YtProfile>()
+        var email = ""
+
+        fun runsText(obj: JsonObject, key: String): String {
+            val runs = obj[key]?.jsonObject?.get("runs")?.jsonArray ?: return ""
+            return runs.firstOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.content.orEmpty()
+        }
+
+        fun profileFrom(item: JsonObject) {
+            val endpoint = item["serviceEndpoint"]?.jsonObject
+                ?.get("selectActiveIdentityEndpoint")?.jsonObject
+            val tokens = endpoint?.get("supportedTokens")?.jsonArray.orEmpty()
+            var pageId = ""
+            var dataSyncId = ""
+            for (token in tokens) {
+                val t = token.jsonObject
+                pageId = pageId.ifBlank { t["pageIdToken"]?.jsonObject?.get("pageId")?.jsonPrimitive?.content.orEmpty() }
+                dataSyncId = dataSyncId.ifBlank {
+                    t["datasyncIdToken"]?.jsonObject?.get("datasyncIdToken")?.jsonPrimitive?.content.orEmpty()
+                }
+            }
+            val name = runsText(item, "accountName")
+            val handle = runsText(item, "channelHandle")
+            val byline = runsText(item, "accountByline")
+            val thumbs = item["accountPhoto"]?.jsonObject?.get("thumbnails")?.jsonArray.orEmpty()
+            val thumb = thumbs.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.content.orEmpty()
+            val id = pageId.ifBlank { dataSyncId }.ifBlank { handle }.ifBlank { name }
+            if (id.isBlank() && name.isBlank()) return
+            profiles.add(
+                YtProfile(
+                    id = id,
+                    name = name.ifBlank { byline }.ifBlank { "Account" },
+                    handle = handle,
+                    pageId = pageId,
+                    dataSyncId = dataSyncId,
+                    isBrand = pageId.isNotBlank(),
+                    isSelected = item["isSelected"]?.jsonPrimitive?.booleanOrNull == true,
+                    thumbnailUrl = thumb,
+                ),
+            )
+        }
+
+        fun walk(node: JsonElement) {
+            when (node) {
+                is JsonObject -> {
+                    node["googleAccountHeaderRenderer"]?.jsonObject?.let { header ->
+                        if (email.isBlank()) email = runsText(header, "email")
+                    }
+                    node["accountItem"]?.jsonObject?.let(::profileFrom)
+                    node["accountItemRenderer"]?.jsonObject?.let(::profileFrom)
+                    node.values.forEach(::walk)
+                }
+                is JsonArray -> node.forEach(::walk)
+                else -> Unit
+            }
+        }
+        walk(root)
+        return ProfilesResult(profiles.distinctBy { it.id }, email)
     }
 
     /** Fetches fresh visitorData from the service-worker data endpoint. */

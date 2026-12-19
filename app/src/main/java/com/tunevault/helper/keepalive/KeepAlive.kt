@@ -33,7 +33,19 @@ class KeepAliveWorker(context: Context, params: WorkerParameters) : CoroutineWor
         for (account in state.accounts) {
             val result = runCatching { AccountValidator.validate(account) }.getOrNull() ?: continue
             when (result.state) {
-                AccountValidator.State.VALID -> account.status = AccountStatus.VALID
+                AccountValidator.State.VALID -> {
+                    account.status = AccountStatus.VALID
+                    AccountValidator.fetchProfiles(account)?.let { fetched ->
+                        if (fetched.profiles.isNotEmpty()) {
+                            account.profiles = fetched.profiles
+                            if (fetched.profiles.none { it.id == account.activeProfileId }) {
+                                account.activeProfileId =
+                                    fetched.profiles.firstOrNull { it.isSelected }?.id ?: fetched.profiles.firstOrNull()?.id
+                            }
+                        }
+                        if (account.email.isBlank() && fetched.email.isNotBlank()) account.email = fetched.email
+                    }
+                }
                 AccountValidator.State.EXPIRED -> {
                     if (account.status != AccountStatus.EXPIRED) anyExpired = true
                     account.status = AccountStatus.EXPIRED

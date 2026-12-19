@@ -129,6 +129,16 @@ private fun hueFor(id: String): Float = (abs(id.hashCode()) % 360).toFloat()
 
 private val dateFmt = SimpleDateFormat("MMM d, HH:mm", Locale.getDefault())
 
+fun relativeTime(ts: Long): String {
+    val mins = (System.currentTimeMillis() - ts) / 60_000
+    return when {
+        mins < 1 -> "just now"
+        mins < 60 -> "${mins}m ago"
+        mins < 60 * 24 -> "${mins / 60}h ago"
+        else -> "${mins / (60 * 24)}d ago"
+    }
+}
+
 sealed interface Sheet {
     data object Accounts : Sheet
     data object Keys : Sheet
@@ -256,15 +266,26 @@ private fun TuneVaultRoot(look: String, onLookChange: (String) -> Unit) {
                 account.copy(visitorData = AccountValidator.fetchFreshVisitorData().orEmpty())
             } else account
             val result = AccountValidator.validate(withVisitor)
+            val fetched = if (result.state == AccountValidator.State.VALID) {
+                AccountValidator.fetchProfiles(withVisitor)
+            } else null
+            val profiles = fetched?.profiles?.takeIf { it.isNotEmpty() } ?: withVisitor.profiles
+            val activeProfileId = when {
+                withVisitor.activeProfileId != null && profiles.any { it.id == withVisitor.activeProfileId } ->
+                    withVisitor.activeProfileId
+                else -> profiles.firstOrNull { it.isSelected }?.id ?: profiles.firstOrNull()?.id
+            }
             val updated = withVisitor.copy(
                 status = when (result.state) {
                     AccountValidator.State.VALID -> AccountStatus.VALID
                     AccountValidator.State.EXPIRED -> AccountStatus.EXPIRED
                     AccountValidator.State.UNKNOWN -> account.status
                 },
+                profiles = profiles,
+                activeProfileId = activeProfileId,
                 lastValidatedAt = System.currentTimeMillis(),
                 name = result.name.ifBlank { account.name },
-                email = result.email.ifBlank { account.email },
+                email = result.email.ifBlank { fetched?.email.orEmpty() }.ifBlank { account.email },
                 handle = result.handle.ifBlank { account.handle },
             )
             withContext(Dispatchers.Main) { upsert(updated) }
@@ -360,7 +381,7 @@ private fun TuneVaultRoot(look: String, onLookChange: (String) -> Unit) {
                         copySecret(
                             context,
                             "TuneVault token",
-                            CookieParser.buildTokenText(acc.cookie, acc.visitorData, acc.dataSyncId, acc.authUser, acc.name, acc.email, acc.handle),
+                            CookieParser.buildTokenText(acc.cookie, acc.visitorData, acc.effectiveDataSyncId, acc.authUser, acc.name, acc.email, acc.handle),
                         )
                     },
                 )
@@ -374,6 +395,10 @@ private fun TuneVaultRoot(look: String, onLookChange: (String) -> Unit) {
                         val next = vaultState.accounts.filter { it.id != acc.id }.toMutableList()
                         save(vaultState.copy(accounts = next, activeAccountId = next.firstOrNull()?.id))
                         sheet = Sheet.Accounts
+                    },
+                    onSelectProfile = { profileId ->
+                        val current = vaultState.accounts.firstOrNull { it.id == currentSheet.accountId }
+                        if (current != null) upsert(current.copy(activeProfileId = profileId))
                     },
                 )
                 Sheet.AddMethod -> AddMethodScreen(
@@ -523,9 +548,15 @@ private fun AccountsScreen(
                         }
                         StatusChip(account.status)
                     }
-                    if (account.lastValidatedAt > 0) {
+                    if (account.status == AccountStatus.EXPIRED) {
                         Text(
-                            "Checked ${dateFmt.format(Date(account.lastValidatedAt))}",
+                            "Expired \u2014 tap the card, then Re-sign-in",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFF87171),
+                        )
+                    } else if (account.lastValidatedAt > 0) {
+                        Text(
+                            "Checked ${relativeTime(account.lastValidatedAt)}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -584,6 +615,7 @@ private fun AccountDetailScreen(
     onValidate: (GoogleAccount) -> Unit,
     onRefresh: (String) -> Unit,
     onDelete: (GoogleAccount) -> Unit,
+    onSelectProfile: (String) -> Unit = {},
 ) {
     if (account == null) {
         Column(Modifier.fillMaxSize().padding(20.dp)) {
@@ -618,7 +650,7 @@ private fun AccountDetailScreen(
                 onCopy(
                     "TuneVault token",
                     CookieParser.buildTokenText(
-                        account.cookie, account.visitorData, account.dataSyncId, account.authUser,
+                        account.cookie, account.visitorData, account.effectiveDataSyncId, account.authUser,
                         account.name, account.email, account.handle,
                     ),
                 )
@@ -626,39 +658,68 @@ private fun AccountDetailScreen(
             modifier = Modifier.fillMaxWidth().height(56.dp),
             shape = RoundedCornerShape(18.dp),
         ) { Text("Copy full token for Metrolist / Prism / BitChord") }
+        if (account.profiles.size > 1) {
+            Spacer(Modifier.height(18.dp))
+            Text("Channels", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(8.dp))
+            account.profiles.forEach { profile ->
+                CopyTile(
+                    title = profile.name.ifBlank { profile.handle }.ifBlank { "Channel" } + if (profile.isBrand) " \u00b7 brand" else "",
+                    preview = profile.handle.ifBlank { profile.pageId.ifBlank { "personal" } },
+                ) { onSelectProfile(profile.id) }
+                Spacer(Modifier.height(8.dp))
+            }
+            Text(
+                "Active: ${account.activeProfile?.name?.ifBlank { account.activeProfile?.handle } ?: "personal"} \u2014 copies use this channel.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Spacer(Modifier.height(10.dp))
         Text("Copy, then open:", style = MaterialTheme.typography.labelLarge)
         Spacer(Modifier.height(6.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val ctx = LocalContext.current
-            val token = CookieParser.buildTokenText(
-                account.cookie, account.visitorData, account.dataSyncId, account.authUser,
-                account.name, account.email, account.handle,
-            )
-            for ((label, pkgs, deepLink) in listOf(
-                Triple("Metrolist", listOf("com.metrolist.music"), "metrolist://token-login"),
-                Triple("Prism", listOf("com.prism.music", "com.prism.music.dev"), null),
-                Triple("BitChord", listOf("com.music.bitchord"), null),
-                Triple("LastWave", listOf("com.lastwave.app"), null),
-            )) {
-                OutlinedButton(
-                    onClick = {
-                        onCopy("TuneVault token", token)
-                        // Metrolist exposes its token-login screen as a deep link:
-                        // land the user right on the paste field.
-                        val deep = deepLink?.let { link ->
-                            Intent(Intent.ACTION_VIEW, Uri.parse(link)).setPackage(pkgs.first())
-                                .takeIf { it.resolveActivity(ctx.packageManager) != null }
-                        }
-                        val intent = deep
-                            ?: pkgs.firstNotNullOfOrNull { ctx.packageManager.getLaunchIntentForPackage(it) }
-                        if (intent != null) ctx.startActivity(intent)
-                        else Toast.makeText(ctx, "$label is not installed", Toast.LENGTH_SHORT).show()
-                    },
-                    modifier = Modifier.weight(1f),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp),
-                ) { Text(label, style = MaterialTheme.typography.labelMedium) }
+        val ctx = LocalContext.current
+        val token = CookieParser.buildTokenText(
+            account.cookie, account.visitorData, account.effectiveDataSyncId, account.authUser,
+            account.name, account.email, account.handle,
+        )
+        // Paste-capable clients (verified in source): Metrolist also exposes a
+        // token-login deep link. WebView-only clients (BitChord, Mochy, InnerTune)
+        // deliberately have no import surface, so they are not listed.
+        val clients = listOf(
+            Triple("Metrolist", listOf("com.metrolist.music"), "metrolist://token-login"),
+            Triple("Prism", listOf("com.prism.music", "com.prism.music.dev"), null),
+            Triple("LastWave", listOf("com.lastwave.app"), null),
+            Triple("Echo", listOf("echo.music.iad1tya"), null),
+            Triple("ArchiveTune", listOf("moe.rukamori.archivetune"), null),
+            Triple("vivi", listOf("com.vivi.vivimusic"), null),
+            Triple("Convx", listOf("com.convx.music"), null),
+            Triple("Muzza", listOf("com.maloy.muzza"), null),
+            Triple("Flow", listOf("io.github.aedev.flow"), null),
+            Triple("SimpMusic", listOf("com.maxrave.simpmusic"), null),
+        )
+        clients.chunked(3).forEach { rowClients ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                rowClients.forEach { (label, pkgs, deepLink) ->
+                    OutlinedButton(
+                        onClick = {
+                            onCopy("TuneVault token", token)
+                            val deep = deepLink?.let { link ->
+                                Intent(Intent.ACTION_VIEW, Uri.parse(link)).setPackage(pkgs.first())
+                                    .takeIf { it.resolveActivity(ctx.packageManager) != null }
+                            }
+                            val intent = deep
+                                ?: pkgs.firstNotNullOfOrNull { ctx.packageManager.getLaunchIntentForPackage(it) }
+                            if (intent != null) ctx.startActivity(intent)
+                            else Toast.makeText(ctx, "$label is not installed", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp),
+                    ) { Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1) }
+                }
+                repeat(3 - rowClients.size) { Spacer(Modifier.weight(1f)) }
             }
+            Spacer(Modifier.height(8.dp))
         }
         Spacer(Modifier.height(20.dp))
         Text("Pieces", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -669,7 +730,7 @@ private fun AccountDetailScreen(
         Spacer(Modifier.height(8.dp))
         CopyTile("visitorData", account.visitorData.take(24) + if (account.visitorData.length > 24) "\u2026" else "") { onCopy("visitorData", account.visitorData) }
         Spacer(Modifier.height(8.dp))
-        CopyTile("dataSyncId", account.dataSyncId.ifBlank { "not captured" }) { onCopy("dataSyncId", account.dataSyncId) }
+        CopyTile("dataSyncId (active channel)", account.effectiveDataSyncId.ifBlank { "not captured" }) { onCopy("dataSyncId", account.effectiveDataSyncId) }
         Spacer(Modifier.height(8.dp))
         CopyTile("authUser", account.authUser) { onCopy("authUser", account.authUser) }
         Spacer(Modifier.height(20.dp))
@@ -688,7 +749,7 @@ private fun AccountDetailScreen(
         Spacer(Modifier.height(16.dp))
         Text(
             if (account.lastValidatedAt > 0)
-                "Last checked ${dateFmt.format(Date(account.lastValidatedAt))}."
+                "Last checked ${relativeTime(account.lastValidatedAt)} (${dateFmt.format(Date(account.lastValidatedAt))})."
             else "Not checked yet.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -707,7 +768,7 @@ private fun AccountDetailScreen(
     }
     if (showQr) {
         val token = CookieParser.buildTokenText(
-            account.cookie, account.visitorData, account.dataSyncId, account.authUser,
+            account.cookie, account.visitorData, account.effectiveDataSyncId, account.authUser,
             account.name, account.email, account.handle,
         )
         val bitmap = remember(token) {
@@ -1147,6 +1208,24 @@ private fun HelpScreen(look: String, onLookChange: (String) -> Unit) {
         HelpSection("Will my login last forever?", "Honestly: no credential lasts forever. Google rotates session cookies and there is no refresh API. TuneVault re-checks every account every 6 hours, warns you before (not after) it matters, and re-sign-in takes under a minute. __Secure-3PAPISID cookies tend to survive longest.")
         HelpSection("Where do the copies go?", "Metrolist, Prism, BitChord and LastWave all accept the same token text under their account / token-login screens. TuneVault only copies on your tap, and clears the clipboard after 60 seconds.")
         HelpSection("Privacy", "No server, no analytics, no tracking. The vault is AES-256-GCM sealed with a device Keystore key and excluded from backups. Removing an account deletes its credentials here — sign out on Google too if you want the session fully revoked.")
+        Text("Battery & keep-alive checks", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Samsung, Xiaomi and Motorola aggressively kill background work. If checks seem late, allow TuneVault to run unrestricted (or use the Shizuku boost above):",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(10.dp))
+        OutlinedButton(
+            onClick = {
+                runCatching {
+                    context.startActivity(
+                        Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                            .setData(Uri.parse("package:${context.packageName}")),
+                    )
+                }
+            },
+        ) { Text("Allow background runs") }
         Spacer(Modifier.height(24.dp))
     }
 }

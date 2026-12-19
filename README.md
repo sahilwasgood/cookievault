@@ -40,6 +40,11 @@ that copies its token on tap.
   browser JSON export / cookies.txt.
 - **One-click copies** — full token, cookie header, SAPISID, visitorData,
   dataSyncId, QR-code export. Clipboard auto-clears after 60 seconds.
+- **Brand channels** — enumerates Personal + Brand profiles per Google login
+  (`accounts_list`) and copies the active channel's token.
+- **Copy & open** — sends the token and lands you on the paste screen in
+  Metrolist (deep link), Prism, LastWave, Echo, ArchiveTune, vivi, Convx,
+  Muzza, Flow or SimpMusic.
 - **Copy & open** — copies the token and launches Metrolist / Prism / BitChord / LastWave.
 - **Looks** — Prism-style theme presets (Aurora, Ocean, Sakura, Forest, Amber, Mono) over Material You.
 - **Shizuku (optional)** — one-tap battery-whitelist reliability boost for 6-hour keep-alive checks.
