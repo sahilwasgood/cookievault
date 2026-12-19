@@ -16,7 +16,6 @@ class SpotifyCallbackActivity : ComponentActivity() {
         val verifier = prefs.getString("verifier", "").orEmpty()
         val clientId = prefs.getString("client_id", "").orEmpty()
         val vault = CryptoVault(this)
-        val state = vault.load()
         Thread {
             val tokens = if (code.isNotBlank() && verifier.isNotBlank() && clientId.isNotBlank()) {
                 runCatching { SpotifyAuth.exchangeCode(clientId, code, verifier) }.getOrNull()
@@ -24,6 +23,7 @@ class SpotifyCallbackActivity : ComponentActivity() {
             val me = tokens?.let { runCatching { SpotifyAuth.me(it.accessToken) }.getOrNull() }
             runOnUiThread {
                 if (tokens != null) {
+                    vault.update { state ->
                     state.scrobble = state.scrobble.copy(
                         spotifyClientId = clientId,
                         spotifyAccessToken = tokens.accessToken,
@@ -31,7 +31,7 @@ class SpotifyCallbackActivity : ComponentActivity() {
                         spotifyExpiresAt = tokens.expiresAt,
                         spotifyUser = me.orEmpty(),
                     )
-                    vault.save(state)
+                    }
                     Toast.makeText(this, "Spotify connected${me?.let { " as $it" }.orEmpty()}", Toast.LENGTH_LONG).show()
                 } else {
                     Toast.makeText(this, "Spotify sign-in failed — check client ID and try again", Toast.LENGTH_LONG).show()

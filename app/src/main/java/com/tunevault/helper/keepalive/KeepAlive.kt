@@ -27,38 +27,47 @@ import java.util.concurrent.TimeUnit
 class KeepAliveWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val vault = CryptoVault(applicationContext)
-        val state = vault.load()
-        var changed = false
+        val snapshot = vault.load().accounts.toList()
         var anyExpired = false
-        for (account in state.accounts) {
-            val result = runCatching { AccountValidator.validate(account) }.getOrNull() ?: continue
-            when (result.state) {
-                AccountValidator.State.VALID -> {
-                    account.status = AccountStatus.VALID
-                    AccountValidator.fetchProfiles(account)?.let { fetched ->
-                        if (fetched.profiles.isNotEmpty()) {
-                            account.profiles = fetched.profiles
-                            if (fetched.profiles.none { it.id == account.activeProfileId }) {
-                                account.activeProfileId =
-                                    fetched.profiles.firstOrNull { it.isSelected }?.id ?: fetched.profiles.firstOrNull()?.id
+        for (account in snapshot) {
+            val withVisitor = if (account.visitorData.isBlank()) {
+                account.copy(visitorData = AccountValidator.fetchFreshVisitorData().orEmpty())
+            } else account
+            val result = AccountValidator.validate(withVisitor)
+            // Stamp and save per account transactionally: a worker killed
+            // mid-loop must not lose earlier results, and concurrent UI writes
+            // must not be clobbered by our snapshot.
+            vault.update { state ->
+                val target = state.accounts.firstOrNull { it.id == account.id } ?: return@update
+                when (result.state) {
+                    AccountValidator.State.VALID -> {
+                        target.status = AccountStatus.VALID
+                        AccountValidator.fetchProfiles(withVisitor)?.let { fetched ->
+                            if (fetched.profiles.isNotEmpty()) {
+                                target.profiles = fetched.profiles
+                                if (fetched.profiles.none { it.id == target.activeProfileId }) {
+                                    target.activeProfileId =
+                                        fetched.profiles.firstOrNull { it.isSelected }?.id ?: fetched.profiles.firstOrNull()?.id
+                                }
                             }
+                            if (target.email.isBlank() && fetched.email.isNotBlank()) target.email = fetched.email
                         }
-                        if (account.email.isBlank() && fetched.email.isNotBlank()) account.email = fetched.email
                     }
+                    AccountValidator.State.EXPIRED -> {
+                        if (target.status != AccountStatus.EXPIRED) anyExpired = true
+                        target.status = AccountStatus.EXPIRED
+                    }
+                    AccountValidator.State.UNKNOWN -> Unit // inconclusive: keep status and timestamp
                 }
-                AccountValidator.State.EXPIRED -> {
-                    if (account.status != AccountStatus.EXPIRED) anyExpired = true
-                    account.status = AccountStatus.EXPIRED
+                if (result.state != AccountValidator.State.UNKNOWN) {
+                    target.lastValidatedAt = System.currentTimeMillis()
                 }
-                AccountValidator.State.UNKNOWN -> Unit // inconclusive: keep prior status
+                if (withVisitor.visitorData.isNotBlank()) target.visitorData = withVisitor.visitorData
+                if (result.name.isNotBlank() && target.name.isBlank()) target.name = result.name
+                if (result.email.isNotBlank() && target.email.isBlank()) target.email = result.email
+                if (result.handle.isNotBlank() && target.handle.isBlank()) target.handle = result.handle
             }
-            if (result.name.isNotBlank() && account.name.isBlank()) account.name = result.name
-            if (result.email.isNotBlank() && account.email.isBlank()) account.email = result.email
-            if (result.handle.isNotBlank() && account.handle.isBlank()) account.handle = result.handle
-            account.lastValidatedAt = System.currentTimeMillis()
-            changed = true
         }
-        if (changed) vault.save(state)
         if (anyExpired) notifyExpired(applicationContext)
         Result.success()
     }

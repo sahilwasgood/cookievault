@@ -47,7 +47,7 @@ object Scrobblers {
         val params = mapOf("method" to "auth.getSession", "api_key" to apiKey, "token" to token)
         val sig = sign(params, secret)
         val xml = get(
-            "https://ws.audioscrobbler.com/2.0/?method=auth.getSession&api_key=$apiKey" +
+            "https://ws.audioscrobbler.com/2.0/?method=auth.getSession&api_key=${URLEncoder.encode(apiKey, "UTF-8")}" +
                 "&token=${URLEncoder.encode(token, "UTF-8")}&api_sig=$sig",
         )
         val key = xmlTag(xml, "key") ?: return null
@@ -59,7 +59,7 @@ object Scrobblers {
         val params = mapOf("method" to "user.getInfo", "api_key" to apiKey, "sk" to sessionKey)
         val sig = sign(params, secret)
         val xml = runCatching {
-            get("https://ws.audioscrobbler.com/2.0/?method=user.getInfo&api_key=$apiKey&sk=$sessionKey&api_sig=$sig")
+            get("https://ws.audioscrobbler.com/2.0/?method=user.getInfo&api_key=${URLEncoder.encode(apiKey, "UTF-8")}&sk=${URLEncoder.encode(sessionKey, "UTF-8")}&api_sig=$sig")
         }.getOrNull() ?: return null
         return xmlTag(xml, "name")
     }

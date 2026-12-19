@@ -1,7 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Beamed eighth notes: bold geometry that survives OEM squircle masks.
+     Heads are circles centred (38,74) and (70,68), r=9; stems are 4dp bars;
+     the beam is a slanted quad. Everything sits inside the 66dp safe zone. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
     <path android:fillColor="#FFFFFF"
-        android:pathData="M38,78 L38,30 L82,22 L82,70 L38,78 Z M82,52 a10,8 0 1,1 -0.1,0 Z M38,62 a10,8 0 1,1 -0.1,0 Z" />
+        android:pathData="M45,28 L80,21 L80,33 L45,40 Z" />
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M45,28 L49,28 L49,74 L45,74 Z" />
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M76,22 L80,22 L80,68 L76,68 Z" />
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M38,65 m-9,0 a9,9 0 1,0 18,0 a9,9 0 1,0 -18,0 Z" />
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M70,59 m-9,0 a9,9 0 1,0 18,0 a9,9 0 1,0 -18,0 Z" />
 </vector>

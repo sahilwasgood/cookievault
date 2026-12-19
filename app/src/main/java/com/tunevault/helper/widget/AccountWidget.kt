@@ -58,23 +58,21 @@ class CopyAccountAction : ActionCallback {
     ) {
         val accountId = parameters[AccountIdParam].orEmpty()
         val vault = CryptoVault(context.applicationContext).load()
-        val account = vault.accounts.firstOrNull { it.id == accountId } ?: vault.active
+        val account = vault.accounts.firstOrNull { it.id == accountId }
         if (account == null) {
-            Toast.makeText(context, "No account saved yet — open TuneVault first", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "This widget's account was removed \u2014 re-place the widget", Toast.LENGTH_SHORT).show()
             return
         }
         val token = CookieParser.buildTokenText(
             cookie = account.cookie,
             visitorData = account.visitorData,
-            dataSyncId = account.dataSyncId,
+            dataSyncId = account.effectiveDataSyncId,
             authUser = account.authUser,
             accountName = account.name,
             accountEmail = account.email,
             accountChannelHandle = account.handle,
         )
-        val clipboard = context.getSystemService(ClipboardManager::class.java)
-        clipboard?.setPrimaryClip(ClipData.newPlainText("TuneVault token", token))
-        Toast.makeText(context, "Copied token for ${account.displayName}", Toast.LENGTH_SHORT).show()
+        com.tunevault.helper.copySecret(context, "TuneVault token", token)
     }
 }
 

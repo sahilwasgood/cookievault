@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -71,8 +72,12 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -130,7 +135,13 @@ fun clipboardClearSeconds(context: Context): Int =
 /** Copies and schedules a clipboard clear (tokens are credentials). */
 fun copySecret(context: Context, label: String, text: String) {
     val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
-    clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+    val clip = ClipData.newPlainText(label, text)
+    if (android.os.Build.VERSION.SDK_INT >= 33) {
+        clip.description.extras = android.os.PersistableBundle().apply {
+            putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+        }
+    }
+    clipboard.setPrimaryClip(clip)
     val clearSecs = clipboardClearSeconds(context)
     Toast.makeText(
         context,
@@ -199,6 +210,14 @@ private fun Typography.withManrope(f: FontFamily): Typography = Typography(
     labelSmall = labelSmall.copy(fontFamily = f),
 )
 
+private fun scaledShapes(factor: Float): Shapes = Shapes(
+    extraSmall = RoundedCornerShape((8 * factor).dp),
+    small = RoundedCornerShape((12 * factor).dp),
+    medium = RoundedCornerShape((16 * factor).dp),
+    large = RoundedCornerShape((24 * factor).dp),
+    extraLarge = RoundedCornerShape((32 * factor).dp),
+)
+
 private val expressiveShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
     small = RoundedCornerShape(12.dp),
@@ -211,31 +230,75 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1002)
+        }
         setContent {
             val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
             var look by remember { mutableStateOf(Looks.load(this)) }
             var themeMode by remember {
                 mutableStateOf(getSharedPreferences("ui_prefs", MODE_PRIVATE).getString("theme_mode", "system") ?: "system")
             }
+            var fontSizeKey by remember {
+                mutableStateOf(getSharedPreferences("ui_prefs", MODE_PRIVATE).getString("font_size", "M") ?: "M")
+            }
+            var cornerKey by remember {
+                mutableStateOf(getSharedPreferences("ui_prefs", MODE_PRIVATE).getString("corners", "Rounded") ?: "Rounded")
+            }
+            var reduceMotion by remember {
+                mutableStateOf(getSharedPreferences("ui_prefs", MODE_PRIVATE).getBoolean("reduce_motion", false))
+            }
+            val fontScale = when (fontSizeKey) { "S" -> 0.9f; "L" -> 1.15f; else -> 1.0f }
+            val cornerFactor = when (cornerKey) { "Compact" -> 0.65f; "Extra round" -> 1.35f; else -> 1.0f }
+            val shapes = remember(cornerFactor) { scaledShapes(cornerFactor) }
             val dark = when (themeMode) {
                 "light" -> false
                 "dark" -> true
                 else -> systemDark
             }
-            MaterialTheme(
-                colorScheme = Looks.scheme(this, look, dark),
-                typography = Typography().withManrope(ManropeFamily),
-                shapes = expressiveShapes,
-            ) {
-                TuneVaultRoot(
-                    look = look,
-                    onLookChange = { look = it; Looks.save(this, it) },
-                    themeMode = themeMode,
-                    onThemeModeChange = {
-                        themeMode = it
-                        getSharedPreferences("ui_prefs", MODE_PRIVATE).edit().putString("theme_mode", it).apply()
-                    },
-                )
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+                MaterialTheme(
+                    colorScheme = Looks.scheme(this, look, dark),
+                    typography = Typography().withManrope(ManropeFamily),
+                    shapes = shapes,
+                ) {
+                    TuneVaultRoot(
+                        look = look,
+                        onLookChange = { look = it; Looks.save(this, it) },
+                        themeMode = themeMode,
+                        onThemeModeChange = {
+                            themeMode = it
+                            getSharedPreferences("ui_prefs", MODE_PRIVATE).edit().putString("theme_mode", it).apply()
+                        },
+                        fontSizeKey = fontSizeKey,
+                        onFontSizeChange = {
+                            fontSizeKey = it
+                            getSharedPreferences("ui_prefs", MODE_PRIVATE).edit().putString("font_size", it).apply()
+                        },
+                        cornerKey = cornerKey,
+                        onCornerChange = {
+                            cornerKey = it
+                            getSharedPreferences("ui_prefs", MODE_PRIVATE).edit().putString("corners", it).apply()
+                        },
+                        reduceMotion = reduceMotion,
+                        onReduceMotionChange = {
+                            reduceMotion = it
+                            getSharedPreferences("ui_prefs", MODE_PRIVATE).edit().putBoolean("reduce_motion", it).apply()
+                        },
+                        onApplyLookCode = { code ->
+                            val parts = code.trim().removePrefix("TV1:").split(":")
+                            if (parts.size >= 3) {
+                                look = parts[0].ifBlank { look }; Looks.save(this, look)
+                                themeMode = parts[1]; getSharedPreferences("ui_prefs", MODE_PRIVATE).edit().putString("theme_mode", parts[1]).apply()
+                                if (parts.size > 2) { fontSizeKey = parts[2]; getSharedPreferences("ui_prefs", MODE_PRIVATE).edit().putString("font_size", parts[2]).apply() }
+                                if (parts.size > 3) { cornerKey = parts[3]; getSharedPreferences("ui_prefs", MODE_PRIVATE).edit().putString("corners", parts[3]).apply() }
+                            }
+                        },
+                    )
+                }
             }
         }
     }
@@ -256,11 +319,12 @@ class LastFmCallbackActivity : ComponentActivity() {
             } else null
             runOnUiThread {
                 if (session != null) {
-                    state.scrobble = state.scrobble.copy(
+                    vault.update { current ->
+                    current.scrobble = current.scrobble.copy(
                         lastFmUsername = session.username,
                         lastFmSession = session.sessionKey,
                     )
-                    vault.save(state)
+                    }
                     Toast.makeText(this, "Last.fm connected as ${session.username}", Toast.LENGTH_LONG).show()
                 } else {
                     Toast.makeText(this, "Last.fm sign-in failed — check keys and try again", Toast.LENGTH_LONG).show()
@@ -320,7 +384,7 @@ private fun FloatingNavBar(current: Sheet, onSelect: (Sheet) -> Unit) {
                         }
                         Spacer(Modifier.height(3.dp))
                         Text(
-                            tab.label,
+                            tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 0.5.sp),
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                             color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -339,6 +403,13 @@ private fun TuneVaultRoot(
     onLookChange: (String) -> Unit,
     themeMode: String,
     onThemeModeChange: (String) -> Unit,
+    fontSizeKey: String,
+    onFontSizeChange: (String) -> Unit,
+    cornerKey: String,
+    onCornerChange: (String) -> Unit,
+    reduceMotion: Boolean,
+    onReduceMotionChange: (Boolean) -> Unit,
+    onApplyLookCode: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val crypto = remember { CryptoVault(context.applicationContext) }
@@ -354,9 +425,16 @@ private fun TuneVaultRoot(
 
     fun upsert(account: GoogleAccount) {
         val next = vaultState.accounts.toMutableList()
-        val idx = next.indexOfFirst { it.id == account.id }
-        if (idx >= 0) next[idx] = account else next.add(account)
-        save(vaultState.copy(accounts = next, activeAccountId = account.id))
+        // Same Google login re-added (e.g. paste after WebView sign-in) must not
+        // duplicate: merge into the existing entry by signing-cookie identity.
+        val incomingSid = CookieParser.sapisid(account.cookie)
+        val sameSid = incomingSid?.let { sid ->
+            next.firstOrNull { it.id != account.id && CookieParser.sapisid(it.cookie) == sid }
+        }
+        val merged = if (sameSid != null) account.copy(id = sameSid.id) else account
+        val idx = next.indexOfFirst { it.id == merged.id }
+        if (idx >= 0) next[idx] = merged else next.add(merged)
+        save(vaultState.copy(accounts = next, activeAccountId = merged.id))
     }
 
     fun validate(account: GoogleAccount) {
@@ -388,13 +466,17 @@ private fun TuneVaultRoot(
                 email = result.email.ifBlank { fetched?.email.orEmpty() }.ifBlank { account.email },
                 handle = result.handle.ifBlank { account.handle },
             )
-            withContext(Dispatchers.Main) { upsert(updated) }
+            withContext(Dispatchers.Main) {
+                if (vaultState.accounts.any { it.id == updated.id }) upsert(updated)
+            }
         }
     }
 
     fun onCaptured(session: CapturedSession, replaceId: String?) {
         val base = replaceId?.let { id -> vaultState.accounts.firstOrNull { it.id == id } }
-        val account = (base ?: GoogleAccount()).copy(
+        val sameUser = base != null &&
+            CookieParser.sapisid(base.cookie) == CookieParser.sapisid(session.cookie)
+        val account = (if (sameUser) base!! else GoogleAccount()).copy(
             cookie = session.cookie,
             visitorData = session.visitorData,
             dataSyncId = CookieParser.sanitizeDataSyncId(session.dataSyncId),
@@ -418,19 +500,19 @@ private fun TuneVaultRoot(
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Add account")
+                    Text("Add account", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         },
         topBar = {
             TopAppBar(
-                title = { Text("TuneVault") },
+                title = { Text("TuneVault", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 actions = {
                     if (sheet is Sheet.Accounts) {
                         TextButton(onClick = { sheet = Sheet.AddMethod }) {
                             Icon(Icons.Filled.Add, contentDescription = "Add account")
                             Spacer(Modifier.width(4.dp))
-                            Text("Add account")
+                            Text("Add account", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 },
@@ -449,8 +531,13 @@ private fun TuneVaultRoot(
             AnimatedContent(
                 targetState = sheet,
                 transitionSpec = {
-                    (fadeIn() + slideInHorizontally { it / 3 }) togetherWith
-                        (fadeOut() + slideOutHorizontally { -it / 3 })
+                    if (reduceMotion) {
+                        fadeIn(androidx.compose.animation.core.tween(120)) togetherWith
+                            fadeOut(androidx.compose.animation.core.tween(120))
+                    } else {
+                        (fadeIn() + slideInHorizontally { it / 3 }) togetherWith
+                            (fadeOut() + slideOutHorizontally { -it / 3 })
+                    }
                 },
                 label = "sheet",
             ) { current ->
@@ -518,6 +605,10 @@ private fun TuneVaultRoot(
                 Sheet.Settings -> SettingsScreen(
                     look = look, onLookChange = onLookChange,
                     themeMode = themeMode, onThemeModeChange = onThemeModeChange,
+                    fontSizeKey = fontSizeKey, onFontSizeChange = onFontSizeChange,
+                    cornerKey = cornerKey, onCornerChange = onCornerChange,
+                    reduceMotion = reduceMotion, onReduceMotionChange = onReduceMotionChange,
+                    onApplyLookCode = onApplyLookCode,
                 )
             }
             }
@@ -572,10 +663,10 @@ private fun AccountsScreen(
                 modifier = Modifier.align(Alignment.CenterHorizontally),
             )
             Spacer(Modifier.height(24.dp))
-            Button(onClick = onAdd, modifier = Modifier.align(Alignment.CenterHorizontally).height(54.dp)) {
+            Button(onClick = onAdd, modifier = Modifier.align(Alignment.CenterHorizontally).heightIn(min = 54.dp)) {
                 Icon(Icons.Filled.Add, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("Add your first account")
+                Text("Add your first account", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             return@Column
         }
@@ -592,13 +683,14 @@ private fun AccountsScreen(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "${vault.accounts.size} account${if (vault.accounts.size == 1) "" else "s"} \u00b7 $validCount valid \u2014 tap a card to copy its token.",
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),
             )
             TextButton(onClick = onValidateAll) {
                 Icon(Icons.Filled.Refresh, contentDescription = null)
-                Spacer(Modifier.width(4.dp)); Text("Validate all")
+                Spacer(Modifier.width(4.dp)); Text("Validate all", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Spacer(Modifier.height(16.dp))
@@ -626,11 +718,12 @@ private fun AccountsScreen(
                 Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(account.displayName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                            Text(account.displayName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
                                 account.email.ifBlank { account.handle }.ifBlank { "Signed in" },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
                         }
                         StatusChip(account.status)
@@ -652,12 +745,12 @@ private fun AccountsScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(
                             onClick = { onQuickCopy(account) },
-                            modifier = Modifier.weight(1f).height(46.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             shape = RoundedCornerShape(16.dp),
-                        ) { Text("Copy token") }
+                        ) { Text("Copy token", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         FilledTonalButton(
                             onClick = { onValidate(account) },
-                            modifier = Modifier.height(46.dp),
+                            modifier = Modifier.heightIn(min = 48.dp),
                             shape = RoundedCornerShape(16.dp),
                         ) {
                             Icon(Icons.Filled.Refresh, contentDescription = "Validate")
@@ -702,8 +795,8 @@ private fun CopyTile(title: String, preview: String, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            Text(preview, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(preview, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (copied) {
             Icon(Icons.Filled.Check, contentDescription = null, tint = Color(0xFF34D399))
@@ -730,7 +823,7 @@ private fun AccountDetailScreen(
         Column(Modifier.fillMaxSize().padding(20.dp)) {
             Text("Account not found.", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(12.dp))
-            Button(onClick = onBack) { Text("Back to accounts") }
+            Button(onClick = onBack) { Text("Back to accounts", maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         return
     }
@@ -741,15 +834,15 @@ private fun AccountDetailScreen(
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
     ) {
-        TextButton(onClick = onBack) { Text("← Accounts") }
+        TextButton(onClick = onBack) { Text("← Accounts", maxLines = 1, overflow = TextOverflow.Ellipsis) }
         Box(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
                 .background(Brush.linearGradient(listOf(Color.hsv(hue, 0.6f, 0.42f), Color.hsv((hue + 70f) % 360f, 0.6f, 0.42f))))
                 .padding(22.dp),
         ) {
             Column {
-                Text(account.displayName, style = MaterialTheme.typography.headlineSmall, color = Color.White, fontWeight = FontWeight.Bold)
-                Text(account.email.ifBlank { account.handle }, color = Color.White.copy(alpha = 0.85f))
+                Text(account.displayName, style = MaterialTheme.typography.headlineSmall, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(account.email.ifBlank { account.handle }, color = Color.White.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(10.dp))
                 StatusChip(account.status)
             }
@@ -765,9 +858,9 @@ private fun AccountDetailScreen(
                     ),
                 )
             },
-            modifier = Modifier.fillMaxWidth().height(56.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
             shape = RoundedCornerShape(18.dp),
-        ) { Text("Copy full token for Metrolist / Prism / BitChord") }
+        ) { Text("Copy full token", maxLines = 1) }
         if (account.profiles.size > 1) {
             Spacer(Modifier.height(18.dp))
             Text("Channels", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -795,12 +888,12 @@ private fun AccountDetailScreen(
         )
         FilledTonalButton(
             onClick = { showClients = true },
-            modifier = Modifier.fillMaxWidth().height(54.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
             shape = RoundedCornerShape(18.dp),
         ) {
             Icon(Icons.Filled.Share, contentDescription = null)
             Spacer(Modifier.width(8.dp))
-            Text("Copy & open in your client")
+            Text("Copy & open in your client", maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.height(12.dp))
         Text(
@@ -824,13 +917,13 @@ private fun AccountDetailScreen(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             FilledTonalButton(onClick = { onValidate(account) }, modifier = Modifier.weight(1f)) {
                 Icon(Icons.Filled.Refresh, contentDescription = null)
-                Spacer(Modifier.width(6.dp)); Text("Validate now")
+                Spacer(Modifier.width(6.dp)); Text("Validate now", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             FilledTonalButton(onClick = { onRefresh(account.id) }, modifier = Modifier.weight(1f)) {
-                Text("Re-sign-in")
+                Text("Re-sign-in", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             FilledTonalButton(onClick = { showQr = true }, modifier = Modifier.weight(1f)) {
-                Text("Show QR")
+                Text("Show QR", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Spacer(Modifier.height(16.dp))
@@ -849,7 +942,7 @@ private fun AccountDetailScreen(
         Spacer(Modifier.height(24.dp))
         TextButton(onClick = { confirmDelete = true }) {
             Icon(Icons.Filled.Delete, contentDescription = null)
-            Spacer(Modifier.width(6.dp)); Text("Remove account")
+            Spacer(Modifier.width(6.dp)); Text("Remove account", maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.height(24.dp))
     }
@@ -909,11 +1002,12 @@ private fun AccountDetailScreen(
                         }
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
                                 if (installed) pkgs.first() else "Not installed",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
                         }
                         if (installed) {
@@ -944,7 +1038,7 @@ private fun AccountDetailScreen(
         }
         AlertDialog(
             onDismissRequest = { showQr = false },
-            title = { Text("Token QR code") },
+            title = { Text("Token QR code", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             text = {
                 Column {
                     Text("Scan with another phone running TuneVault \u2192 Accounts \u2192 Add \u2192 Paste (or any QR scanner), then paste the text.")
@@ -956,18 +1050,18 @@ private fun AccountDetailScreen(
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { showQr = false }) { Text("Done") } },
+            confirmButton = { TextButton(onClick = { showQr = false }) { Text("Done", maxLines = 1, overflow = TextOverflow.Ellipsis) } },
         )
     }
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("Remove this account?") },
+            title = { Text("Remove this account?", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             text = { Text("Its saved cookie will be deleted from this device. Other accounts are unaffected.") },
             confirmButton = {
-                TextButton(onClick = { confirmDelete = false; onDelete(account) }) { Text("Remove") }
+                TextButton(onClick = { confirmDelete = false; onDelete(account) }) { Text("Remove", maxLines = 1, overflow = TextOverflow.Ellipsis) }
             },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel", maxLines = 1, overflow = TextOverflow.Ellipsis) } },
         )
     }
 }
@@ -975,7 +1069,7 @@ private fun AccountDetailScreen(
 @Composable
 private fun AddMethodScreen(onWeb: () -> Unit, onPaste: () -> Unit, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(20.dp)) {
-        TextButton(onClick = onBack) { Text("← Accounts") }
+        TextButton(onClick = onBack) { Text("← Accounts", maxLines = 1, overflow = TextOverflow.Ellipsis) }
         Text("Add an account", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(8.dp))
         Text(
@@ -1019,7 +1113,7 @@ private fun PasteAccountScreen(onBack: () -> Unit, onSave: (GoogleAccount) -> Un
     val hasSid = parsed?.let { CookieParser.hasAuthCookie(it.cookie) } == true
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
-        TextButton(onClick = onBack) { Text("← Back") }
+        TextButton(onClick = onBack) { Text("← Back", maxLines = 1, overflow = TextOverflow.Ellipsis) }
         Text("Paste token or cookie", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(8.dp))
         Text(
@@ -1029,8 +1123,8 @@ private fun PasteAccountScreen(onBack: () -> Unit, onSave: (GoogleAccount) -> Un
         Spacer(Modifier.height(18.dp))
         OutlinedTextField(
             value = text, onValueChange = { text = it },
-            label = { Text("Cookie / token text") },
-            placeholder = { Text("SAPISID=…; __Secure-3PAPISID=…; …") },
+            label = { Text("Cookie / token text", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            placeholder = { Text("SAPISID=…; __Secure-3PAPISID=…; …", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             modifier = Modifier.fillMaxWidth().height(190.dp),
             shape = RoundedCornerShape(18.dp),
         )
@@ -1042,17 +1136,17 @@ private fun PasteAccountScreen(onBack: () -> Unit, onSave: (GoogleAccount) -> Un
                     text = clip?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
                 },
                 modifier = Modifier.weight(1f),
-            ) { Text("Use clipboard") }
+            ) { Text("Use clipboard", maxLines = 1, overflow = TextOverflow.Ellipsis) }
             OutlinedButton(
                 onClick = { fileLauncher.launch(arrayOf("text/*", "application/json", "*/*")) },
                 modifier = Modifier.weight(1f),
-            ) { Text("Import file") }
+            ) { Text("Import file", maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         Spacer(Modifier.height(12.dp))
         OutlinedTextField(
             value = name, onValueChange = { name = it },
-            label = { Text("Label / account name (optional)") },
-            placeholder = { Text("e.g. Main, Work, Alt") },
+            label = { Text("Label / account name (optional)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            placeholder = { Text("e.g. Main, Work, Alt", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
             shape = RoundedCornerShape(16.dp),
@@ -1061,12 +1155,12 @@ private fun PasteAccountScreen(onBack: () -> Unit, onSave: (GoogleAccount) -> Un
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedTextField(
                 value = email, onValueChange = { email = it },
-                label = { Text("Email (optional)") },
+                label = { Text("Email (optional)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 modifier = Modifier.weight(1f), singleLine = true, shape = RoundedCornerShape(16.dp),
             )
             OutlinedTextField(
                 value = handle, onValueChange = { handle = it },
-                label = { Text("@handle (optional)") },
+                label = { Text("@handle (optional)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 modifier = Modifier.weight(1f), singleLine = true, shape = RoundedCornerShape(16.dp),
             )
         }
@@ -1093,9 +1187,9 @@ private fun PasteAccountScreen(onBack: () -> Unit, onSave: (GoogleAccount) -> Un
                 )
             },
             enabled = hasSid,
-            modifier = Modifier.fillMaxWidth().height(54.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
             shape = RoundedCornerShape(18.dp),
-        ) { Text("Save account") }
+        ) { Text("Save account", maxLines = 1, overflow = TextOverflow.Ellipsis) }
     }
 }
 
@@ -1131,32 +1225,33 @@ private fun KeysScreen(
         Spacer(Modifier.height(4.dp))
         Text("Create an API account at last.fm/api/account/create, paste key + secret, then authorize in the browser. TuneVault keeps the long-lived session key.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(14.dp))
-        OutlinedTextField(username, { username = it }, label = { Text("Username") }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp))
+        OutlinedTextField(username, { username = it }, label = { Text("Username", maxLines = 1, overflow = TextOverflow.Ellipsis) }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp))
         Spacer(Modifier.height(10.dp))
-        OutlinedTextField(apiKey, { apiKey = it }, label = { Text("API key") }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp))
+        OutlinedTextField(apiKey, { apiKey = it }, label = { Text("API key", maxLines = 1, overflow = TextOverflow.Ellipsis) }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp))
         Spacer(Modifier.height(10.dp))
-        OutlinedTextField(secret, { secret = it }, label = { Text("API secret") }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp))
+        OutlinedTextField(secret, { secret = it }, label = { Text("API secret", maxLines = 1, overflow = TextOverflow.Ellipsis) }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp))
         Spacer(Modifier.height(10.dp))
-        OutlinedTextField(session, { session = it }, label = { Text("Session key (sk)") }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp))
+        OutlinedTextField(session, { session = it }, label = { Text("Session key (sk)", maxLines = 1, overflow = TextOverflow.Ellipsis) }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp))
         if (lfmMsg.isNotBlank()) { Spacer(Modifier.height(8.dp)); Text(lfmMsg, style = MaterialTheme.typography.bodySmall) }
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             FilledTonalButton(
                 onClick = {
-                    onSave(keys.copy(lastFmUsername = username, lastFmApiKey = apiKey, lastFmSecret = secret, lastFmSession = session))
+                    onSave(keys.copy(lastFmUsername = username.trim(), lastFmApiKey = apiKey.trim(), lastFmSecret = secret.trim(), lastFmSession = session.trim()))
                     lfmMsg = "Saved."
                 },
                 modifier = Modifier.weight(1f),
-            ) { Text("Save") }
+            ) { Text("Save", maxLines = 1, overflow = TextOverflow.Ellipsis) }
             OutlinedButton(
                 onClick = {
                     if (apiKey.isBlank()) { lfmMsg = "Paste your API key first." }
                     else {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Scrobblers.lastFmAuthUrl(apiKey))))
+                        onSave(keys.copy(lastFmUsername = username.trim(), lastFmApiKey = apiKey.trim(), lastFmSecret = secret.trim(), lastFmSession = session.trim()))
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Scrobblers.lastFmAuthUrl(apiKey.trim()))))
                     }
                 },
                 modifier = Modifier.weight(1f),
-            ) { Text("Authorize in browser") }
+            ) { Text("Authorize", maxLines = 1) }
         }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1170,11 +1265,11 @@ private fun KeysScreen(
                     }
                 },
                 modifier = Modifier.weight(1f),
-            ) { Text("Validate session") }
+            ) { Text("Validate", maxLines = 1) }
             OutlinedButton(
                 onClick = { if (session.isNotBlank()) onCopy("Last.fm session key", session) },
                 modifier = Modifier.weight(1f),
-            ) { Text("Copy session key") }
+            ) { Text("Copy session key", maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
 
         Spacer(Modifier.height(32.dp))
@@ -1182,33 +1277,33 @@ private fun KeysScreen(
         Spacer(Modifier.height(4.dp))
         Text("Copy your user token from listenbrainz.org settings. TuneVault validates it live.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(14.dp))
-        OutlinedTextField(lbToken, { lbToken = it }, label = { Text("User token") }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp))
+        OutlinedTextField(lbToken, { lbToken = it }, label = { Text("User token", maxLines = 1, overflow = TextOverflow.Ellipsis) }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp))
         if (lbMsg.isNotBlank()) { Spacer(Modifier.height(8.dp)); Text(lbMsg, style = MaterialTheme.typography.bodySmall) }
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             FilledTonalButton(
                 onClick = {
-                    onSave(keys.copy(listenBrainzToken = lbToken))
+                    onSave(keys.copy(listenBrainzToken = lbToken.trim()))
                     lbMsg = "Saved."
                 },
                 modifier = Modifier.weight(1f),
-            ) { Text("Save") }
+            ) { Text("Save", maxLines = 1, overflow = TextOverflow.Ellipsis) }
             OutlinedButton(
                 onClick = {
                     scope.launch(Dispatchers.IO) {
                         val result = Scrobblers.listenBrainzValidate(lbToken)
                         withContext(Dispatchers.Main) {
                             lbMsg = if (result.valid) "Valid token for ${result.username}" else "Token rejected."
-                            if (result.valid) onSave(keys.copy(listenBrainzToken = lbToken, listenBrainzUsername = result.username))
+                            if (result.valid) onSave(keys.copy(listenBrainzToken = lbToken.trim(), listenBrainzUsername = result.username))
                         }
                     }
                 },
                 modifier = Modifier.weight(1f),
-            ) { Text("Validate") }
+            ) { Text("Validate", maxLines = 1, overflow = TextOverflow.Ellipsis) }
             OutlinedButton(
                 onClick = { if (lbToken.isNotBlank()) onCopy("ListenBrainz token", lbToken) },
                 modifier = Modifier.weight(1f),
-            ) { Text("Copy") }
+            ) { Text("Copy", maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
 
         Spacer(Modifier.height(32.dp))
@@ -1220,7 +1315,7 @@ private fun KeysScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(14.dp))
-        OutlinedTextField(spotifyClientId, { spotifyClientId = it }, label = { Text("Spotify client ID") }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp))
+        OutlinedTextField(spotifyClientId, { spotifyClientId = it }, label = { Text("Spotify client ID", maxLines = 1, overflow = TextOverflow.Ellipsis) }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp))
         if (spotifyMsg.isNotBlank()) { Spacer(Modifier.height(8.dp)); Text(spotifyMsg, style = MaterialTheme.typography.bodySmall) }
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1231,12 +1326,12 @@ private fun KeysScreen(
                         val verifier = SpotifyAuth.newVerifier()
                         context.getSharedPreferences("spotify_pkce", Context.MODE_PRIVATE).edit()
                             .putString("verifier", verifier).putString("client_id", spotifyClientId).apply()
-                        onSave(keys.copy(spotifyClientId = spotifyClientId))
+                        onSave(keys.copy(spotifyClientId = spotifyClientId.trim()))
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SpotifyAuth.authorizeUrl(spotifyClientId, verifier))))
                     }
                 },
                 modifier = Modifier.weight(1f),
-            ) { Text("Authorize") }
+            ) { Text("Authorize", maxLines = 1, overflow = TextOverflow.Ellipsis) }
             OutlinedButton(
                 onClick = {
                     scope.launch(Dispatchers.IO) {
@@ -1263,12 +1358,12 @@ private fun KeysScreen(
                     }
                 },
                 modifier = Modifier.weight(1f),
-            ) { Text("Validate / refresh") }
+            ) { Text("Validate", maxLines = 1) }
         }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedButton(onClick = { if (keys.spotifyAccessToken.isNotBlank()) onCopy("Spotify access token", keys.spotifyAccessToken) }, modifier = Modifier.weight(1f)) { Text("Copy access token") }
-            OutlinedButton(onClick = { if (keys.spotifyRefreshToken.isNotBlank()) onCopy("Spotify refresh token", keys.spotifyRefreshToken) }, modifier = Modifier.weight(1f)) { Text("Copy refresh token") }
+            OutlinedButton(onClick = { if (keys.spotifyAccessToken.isNotBlank()) onCopy("Spotify access token", keys.spotifyAccessToken) }, modifier = Modifier.weight(1f)) { Text("Copy access", maxLines = 1) }
+            OutlinedButton(onClick = { if (keys.spotifyRefreshToken.isNotBlank()) onCopy("Spotify refresh token", keys.spotifyRefreshToken) }, modifier = Modifier.weight(1f)) { Text("Copy refresh", maxLines = 1) }
         }
 
         Spacer(Modifier.height(32.dp))
@@ -1280,11 +1375,11 @@ private fun KeysScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(14.dp))
-        OutlinedTextField(discordToken, { discordToken = it }, label = { Text("Discord user token") }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp))
+        OutlinedTextField(discordToken, { discordToken = it }, label = { Text("Discord user token", maxLines = 1, overflow = TextOverflow.Ellipsis) }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp))
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            FilledTonalButton(onClick = { onSave(keys.copy(discordToken = discordToken)) }, modifier = Modifier.weight(1f)) { Text("Save") }
-            OutlinedButton(onClick = { if (discordToken.isNotBlank()) onCopy("Discord token", discordToken) }, modifier = Modifier.weight(1f)) { Text("Copy") }
+            FilledTonalButton(onClick = { onSave(keys.copy(discordToken = discordToken.trim())) }, modifier = Modifier.weight(1f)) { Text("Save", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            OutlinedButton(onClick = { if (discordToken.isNotBlank()) onCopy("Discord token", discordToken) }, modifier = Modifier.weight(1f)) { Text("Copy", maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         Spacer(Modifier.height(32.dp))
     }
@@ -1296,6 +1391,13 @@ private fun SettingsScreen(
     onLookChange: (String) -> Unit,
     themeMode: String,
     onThemeModeChange: (String) -> Unit,
+    fontSizeKey: String,
+    onFontSizeChange: (String) -> Unit,
+    cornerKey: String,
+    onCornerChange: (String) -> Unit,
+    reduceMotion: Boolean,
+    onReduceMotionChange: (Boolean) -> Unit,
+    onApplyLookCode: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1353,6 +1455,67 @@ private fun SettingsScreen(
                 },
             )
         }
+        Spacer(Modifier.height(16.dp))
+        Text("Font size", style = MaterialTheme.typography.titleSmall)
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((value, label) in listOf("S" to "Small", "M" to "Medium", "L" to "Large")) {
+                FilterChip(
+                    selected = fontSizeKey == value,
+                    onClick = { onFontSizeChange(value) },
+                    label = { Text(label) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Text("Corners", style = MaterialTheme.typography.titleSmall)
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (value in listOf("Compact", "Rounded", "Extra round")) {
+                FilterChip(
+                    selected = cornerKey == value,
+                    onClick = { onCornerChange(value) },
+                    label = { Text(value, maxLines = 1) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Reduce motion", style = MaterialTheme.typography.titleSmall)
+                Text("Fade-only transitions, no sliding", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            androidx.compose.material3.Switch(checked = reduceMotion, onCheckedChange = onReduceMotionChange)
+        }
+        Spacer(Modifier.height(18.dp))
+        Text("Share this look", style = MaterialTheme.typography.titleSmall)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "A look code carries look + theme + font size + corners. Send it to a friend; paste theirs below to wear it.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(10.dp))
+        var lookImport by remember { mutableStateOf("") }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(
+                onClick = { copySecret(context, "TuneVault look", "TV1:$look:$themeMode:$fontSizeKey:$cornerKey") },
+                modifier = Modifier.weight(1f),
+            ) { Text("Copy my look code", maxLines = 1) }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(
+                value = lookImport, onValueChange = { lookImport = it },
+                label = { Text("Paste a look code", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                modifier = Modifier.weight(1f), singleLine = true, shape = RoundedCornerShape(16.dp),
+            )
+            FilledTonalButton(
+                onClick = { lookImport.trim().takeIf { it.startsWith("TV1:") }?.let(onApplyLookCode) },
+            ) { Text("Apply", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
         Spacer(Modifier.height(24.dp))
         Text("Look", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(4.dp))
@@ -1400,7 +1563,7 @@ private fun SettingsScreen(
                     }
                 },
                 modifier = Modifier.weight(1f),
-            ) { Text("Request permission") }
+            ) { Text("Request permission", maxLines = 1, overflow = TextOverflow.Ellipsis) }
             OutlinedButton(
                 onClick = {
                     scope.launch(Dispatchers.IO) {
@@ -1412,7 +1575,7 @@ private fun SettingsScreen(
                     }
                 },
                 modifier = Modifier.weight(1f),
-            ) { Text("Boost reliability") }
+            ) { Text("Boost reliability", maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         if (shizukuMsg.isNotBlank()) {
             Spacer(Modifier.height(8.dp))
@@ -1441,7 +1604,7 @@ private fun SettingsScreen(
                     )
                 }
             },
-        ) { Text("Allow background runs") }
+        ) { Text("Allow background runs", maxLines = 1, overflow = TextOverflow.Ellipsis) }
         Spacer(Modifier.height(24.dp))
     }
 }

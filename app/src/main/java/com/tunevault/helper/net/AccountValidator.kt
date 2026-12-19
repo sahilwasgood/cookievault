@@ -22,7 +22,7 @@ import java.net.URL
  * WEB_REMIX client headers, SAPISIDHASH authorization, and a context body
  * carrying visitorData + onBehalfOfUser(dataSyncId).
  *
- * Result is tri-state: only an explicit 401/403 means the session is dead.
+ * Result is tri-state: only an explicit 401 means the session is dead.
  * Network problems and unexpected codes stay UNKNOWN so a flaky connection
  * never falsely brands a fresh login "Expired".
  */
@@ -51,18 +51,31 @@ object AccountValidator {
         sb.append("\"clientName\":\"WEB_REMIX\",\"clientVersion\":\"").append(CLIENT_VERSION).append("\",")
         sb.append("\"hl\":\"en\",\"gl\":\"US\"")
         if (account.visitorData.isNotBlank()) {
-            sb.append(",\"visitorData\":\"").append(account.visitorData).append("\"")
+            sb.append(",\"visitorData\":\"").append(jsonEscape(account.visitorData)).append("\"")
         }
         sb.append("}")
-        if (account.dataSyncId.isNotBlank()) {
-            sb.append(",\"user\":{\"onBehalfOfUser\":\"").append(account.dataSyncId).append("\"}")
+        if (account.effectiveDataSyncId.isNotBlank()) {
+            sb.append(",\"user\":{\"onBehalfOfUser\":\"").append(jsonEscape(account.effectiveDataSyncId)).append("\"}")
         }
         sb.append("},\"request\":{\"returnLogEntry\":true}}")
         return sb.toString()
     }
 
-    fun validate(account: GoogleAccount): Result {
-        val sapisid = CookieParser.sapisid(account.cookie) ?: return Result(State.UNKNOWN, 0)
+    private fun jsonEscape(value: String): String = buildString {
+        for (c in value) {
+            when (c) {
+                '"' -> append("\\\"")
+                '\\' -> append("\\\\")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> if (c.code < 0x20) append(String.format("\\u%04x", c.code)) else append(c)
+            }
+        }
+    }
+
+    private fun accountMenuCall(account: GoogleAccount): Pair<Int, String?> {
+        val sapisid = CookieParser.sapisid(account.cookie) ?: return 0 to null
         val conn = try {
             (URL("https://music.youtube.com/youtubei/v1/$ACCOUNT_MENU_PATH?key=$API_KEY&prettyPrint=false")
                 .openConnection() as HttpURLConnection).apply {
@@ -82,30 +95,52 @@ object AccountValidator {
                 if (account.visitorData.isNotBlank()) {
                     setRequestProperty("X-Goog-Visitor-Id", account.visitorData)
                 }
+                if (account.effectivePageId.isNotBlank()) {
+                    setRequestProperty("X-Goog-PageId", account.effectivePageId)
+                }
                 setRequestProperty("X-Goog-AuthUser", account.authUser.ifBlank { "0" })
                 setRequestProperty("Cookie", account.cookie)
                 setRequestProperty("Authorization", Sapisid.authorizationHeader(sapisid))
                 doOutput = true
             }
         } catch (e: Exception) {
-            return Result(State.UNKNOWN, 0)
+            return 0 to null
         }
         return try {
             conn.outputStream.use { it.write(buildAccountMenuBody(account).toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
-            when (code) {
-                200 -> {
-                    val text = conn.inputStream.bufferedReader().use { it.readText() }
-                    val info = parseAccountInfo(text)
-                    Result(State.VALID, code, info.first, info.second, info.third, info.fourth)
-                }
-                401, 403 -> Result(State.EXPIRED, code)
-                else -> Result(State.UNKNOWN, code)
-            }
+            val body = if (code == 200) {
+                conn.inputStream.bufferedReader().use { it.readText() }
+            } else null
+            code to body
         } catch (e: Exception) {
-            Result(State.UNKNOWN, 0)
+            0 to null
         } finally {
             conn.disconnect()
+        }
+    }
+
+    fun validate(account: GoogleAccount): Result {
+        var (code, body) = accountMenuCall(account)
+        // A 403 often means stale visitorData rather than a dead session:
+        // retry once with a freshly fetched visitor id before concluding.
+        if (code == 403 && account.visitorData.isNotBlank()) {
+            val fresh = fetchFreshVisitorData()
+            if (!fresh.isNullOrBlank() && fresh != account.visitorData) {
+                val (retryCode, retryBody) = accountMenuCall(account.copy(visitorData = fresh))
+                code = retryCode
+                body = retryBody
+            }
+        }
+        return when (code) {
+            200 -> {
+                val info = body?.let(::parseAccountInfo) ?: Quad("", "", "", "")
+                Result(State.VALID, code, info.first, info.second, info.third, info.fourth)
+            }
+            401 -> Result(State.EXPIRED, code)
+            // 403 and everything else (5xx, network, timeout) are inconclusive:
+            // never demote a signed-in account on ambiguous evidence.
+            else -> Result(State.UNKNOWN, code)
         }
     }
 
