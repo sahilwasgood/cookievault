@@ -54,7 +54,20 @@ import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight as W800
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -127,6 +140,41 @@ sealed interface Sheet {
     data class RefreshWeb(val accountId: String) : Sheet
 }
 
+private val ManropeFamily: FontFamily
+    get() = FontFamily(
+        Font(R.font.manrope_400, FontWeight.Normal),
+        Font(R.font.manrope_500, FontWeight.Medium),
+        Font(R.font.manrope_600, FontWeight.SemiBold),
+        Font(R.font.manrope_700, FontWeight.Bold),
+        Font(R.font.manrope_800, FontWeight.Black),
+    )
+
+private fun Typography.withManrope(f: FontFamily): Typography = Typography(
+    displayLarge = displayLarge.copy(fontFamily = f),
+    displayMedium = displayMedium.copy(fontFamily = f),
+    displaySmall = displaySmall.copy(fontFamily = f),
+    headlineLarge = headlineLarge.copy(fontFamily = f),
+    headlineMedium = headlineMedium.copy(fontFamily = f),
+    headlineSmall = headlineSmall.copy(fontFamily = f),
+    titleLarge = titleLarge.copy(fontFamily = f),
+    titleMedium = titleMedium.copy(fontFamily = f),
+    titleSmall = titleSmall.copy(fontFamily = f),
+    bodyLarge = bodyLarge.copy(fontFamily = f, fontSize = 16.sp, lineHeight = 24.sp),
+    bodyMedium = bodyMedium.copy(fontFamily = f, fontSize = 14.sp, lineHeight = 20.sp),
+    bodySmall = bodySmall.copy(fontFamily = f, fontSize = 12.sp, lineHeight = 16.sp),
+    labelLarge = labelLarge.copy(fontFamily = f),
+    labelMedium = labelMedium.copy(fontFamily = f),
+    labelSmall = labelSmall.copy(fontFamily = f),
+)
+
+private val expressiveShapes = Shapes(
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(22.dp),
+    extraLarge = RoundedCornerShape(28.dp),
+)
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -134,7 +182,11 @@ class MainActivity : ComponentActivity() {
         setContent {
             val dark = androidx.compose.foundation.isSystemInDarkTheme()
             var look by remember { mutableStateOf(Looks.load(this)) }
-            MaterialTheme(colorScheme = Looks.scheme(this, look, dark)) {
+            MaterialTheme(
+                colorScheme = Looks.scheme(this, look, dark),
+                typography = Typography().withManrope(ManropeFamily),
+                shapes = expressiveShapes,
+            ) {
                 TuneVaultRoot(
                     look = look,
                     onLookChange = { look = it; Looks.save(this, it) },
@@ -237,6 +289,18 @@ private fun TuneVaultRoot(look: String, onLookChange: (String) -> Unit) {
     }
 
     Scaffold(
+        floatingActionButton = {
+            if (sheet is Sheet.Accounts && vaultState.accounts.isNotEmpty()) {
+                ExtendedFloatingActionButton(
+                    onClick = { sheet = Sheet.AddMethod },
+                    shape = RoundedCornerShape(20.dp),
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Add account")
+                }
+            }
+        },
         topBar = {
             TopAppBar(
                 title = { Text("TuneVault") },
@@ -277,16 +341,31 @@ private fun TuneVaultRoot(look: String, onLookChange: (String) -> Unit) {
         },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
-            when (val current = sheet) {
+            AnimatedContent(
+                targetState = sheet,
+                transitionSpec = {
+                    (fadeIn() + slideInHorizontally { it / 3 }) togetherWith
+                        (fadeOut() + slideOutHorizontally { -it / 3 })
+                },
+                label = "sheet",
+            ) { current ->
+            when (val currentSheet = current) {
                 Sheet.Accounts -> AccountsScreen(
                     vault = vaultState,
                     onSelect = { sheet = Sheet.Detail(it) },
                     onAdd = { sheet = Sheet.AddMethod },
                     onValidate = { validate(it) },
                     onValidateAll = { vaultState.accounts.forEach { validate(it) } },
+                    onQuickCopy = { acc ->
+                        copySecret(
+                            context,
+                            "TuneVault token",
+                            CookieParser.buildTokenText(acc.cookie, acc.visitorData, acc.dataSyncId, acc.authUser, acc.name, acc.email, acc.handle),
+                        )
+                    },
                 )
                 is Sheet.Detail -> AccountDetailScreen(
-                    account = vaultState.accounts.firstOrNull { it.id == current.accountId },
+                    account = vaultState.accounts.firstOrNull { it.id == currentSheet.accountId },
                     onBack = { sheet = Sheet.Accounts },
                     onCopy = { label, text -> copySecret(context, label, text) },
                     onValidate = { validate(it) },
@@ -310,9 +389,9 @@ private fun TuneVaultRoot(look: String, onLookChange: (String) -> Unit) {
                 )
                 is Sheet.RefreshWeb -> LoginWebViewScreen(
                     addingAccount = false,
-                    onCaptured = { onCaptured(it, replaceId = current.accountId) },
+                    onCaptured = { onCaptured(it, replaceId = currentSheet.accountId) },
                     onPasteInstead = { sheet = Sheet.AddPaste },
-                    onBack = { sheet = Sheet.Detail(current.accountId) },
+                    onBack = { sheet = Sheet.Detail(currentSheet.accountId) },
                 )
                 Sheet.AddPaste -> PasteAccountScreen(
                     onBack = { sheet = Sheet.Accounts },
@@ -328,6 +407,7 @@ private fun TuneVaultRoot(look: String, onLookChange: (String) -> Unit) {
                     onCopy = { label, text -> copySecret(context, label, text) },
                 )
                 Sheet.Help -> HelpScreen(look = look, onLookChange = onLookChange)
+            }
             }
         }
     }
@@ -350,7 +430,9 @@ private fun AccountsScreen(
     onAdd: () -> Unit,
     onValidate: (GoogleAccount) -> Unit,
     onValidateAll: () -> Unit = {},
+    onQuickCopy: (GoogleAccount) -> Unit = {},
 ) {
+    val context = LocalContext.current
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
     ) {
@@ -386,9 +468,18 @@ private fun AccountsScreen(
             return@Column
         }
 
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        val greeting = when (hour) {
+            in 5..11 -> "Good morning"
+            in 12..17 -> "Good afternoon"
+            else -> "Good evening"
+        }
+        val validCount = vault.accounts.count { it.status == AccountStatus.VALID }
+        Text(greeting, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(4.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "Tap an account to copy its token, or use its home-screen widget.",
+                "${vault.accounts.size} account${if (vault.accounts.size == 1) "" else "s"} \u00b7 $validCount valid \u2014 tap a card to copy its token.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),
@@ -398,54 +489,90 @@ private fun AccountsScreen(
                 Spacer(Modifier.width(4.dp)); Text("Validate all")
             }
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(16.dp))
         vault.accounts.forEach { account ->
             val hue = hueFor(account.id)
             Card(
                 onClick = { onSelect(account.id) },
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                shape = RoundedCornerShape(28.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Box(
-                    Modifier.fillMaxWidth().height(6.dp)
-                        .background(Brush.horizontalGradient(listOf(Color.hsv(hue, 0.65f, 0.55f), Color.hsv((hue + 45f) % 360f, 0.65f, 0.55f)))),
-                ) {}
-                Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Modifier.fillMaxWidth().height(64.dp)
+                        .background(Brush.horizontalGradient(listOf(Color.hsv(hue, 0.62f, 0.52f), Color.hsv((hue + 55f) % 360f, 0.62f, 0.52f)))),
+                ) {
                     Box(
-                        Modifier.size(52.dp).clip(CircleShape)
-                            .background(Brush.linearGradient(listOf(Color.hsv(hue, 0.55f, 0.45f), Color.hsv((hue + 60f) % 360f, 0.55f, 0.45f)))),
-                        contentAlignment = Alignment.Center,
+                        Modifier.align(Alignment.BottomStart).padding(start = 18.dp, bottom = 12.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color.White.copy(alpha = 0.22f))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
                     ) {
-                        Text(account.initials, color = Color.White, fontWeight = FontWeight.Bold)
+                        Text(account.initials, color = Color.White, fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleMedium)
                     }
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(account.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            account.email.ifBlank { account.handle }.ifBlank { "Signed in" },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        if (account.lastValidatedAt > 0) {
+                }
+                Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(account.displayName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                             Text(
-                                "Checked ${dateFmt.format(Date(account.lastValidatedAt))}",
-                                style = MaterialTheme.typography.bodySmall,
+                                account.email.ifBlank { account.handle }.ifBlank { "Signed in" },
+                                style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        StatusChip(account.status)
                     }
-                    StatusChip(account.status)
+                    if (account.lastValidatedAt > 0) {
+                        Text(
+                            "Checked ${dateFmt.format(Date(account.lastValidatedAt))}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = { onQuickCopy(account) },
+                            modifier = Modifier.weight(1f).height(46.dp),
+                            shape = RoundedCornerShape(16.dp),
+                        ) { Text("Copy token") }
+                        FilledTonalButton(
+                            onClick = { onValidate(account) },
+                            modifier = Modifier.height(46.dp),
+                            shape = RoundedCornerShape(16.dp),
+                        ) {
+                            Icon(Icons.Filled.Refresh, contentDescription = "Validate")
+                        }
+                    }
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(14.dp))
         }
-        FilledTonalButton(onClick = onAdd, modifier = Modifier.fillMaxWidth().height(50.dp)) {
-            Icon(Icons.Filled.Add, contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Text("Add another account")
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "Tip: add the TuneVault widget and bind it to an account \u2014 one tap copies its token.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(88.dp))
+    }
+}
+
+@Composable
+private fun CopyTile(title: String, preview: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .clickable { onClick() }
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text(preview, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }
-        Spacer(Modifier.height(24.dp))
+        Text("Copy", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -533,25 +660,18 @@ private fun AccountDetailScreen(
                 ) { Text(label, style = MaterialTheme.typography.labelMedium) }
             }
         }
-        Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedButton(onClick = { onCopy("Cookie header", account.cookie) }, modifier = Modifier.weight(1f)) {
-                Text("Cookie header")
-            }
-            OutlinedButton(
-                onClick = { CookieParser.sapisid(account.cookie)?.let { onCopy("SAPISID", it) } },
-                modifier = Modifier.weight(1f),
-            ) { Text("SAPISID") }
-        }
+        Spacer(Modifier.height(20.dp))
+        Text("Pieces", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedButton(onClick = { onCopy("visitorData", account.visitorData) }, modifier = Modifier.weight(1f)) {
-                Text("visitorData")
-            }
-            OutlinedButton(onClick = { onCopy("dataSyncId", account.dataSyncId) }, modifier = Modifier.weight(1f)) {
-                Text("dataSyncId")
-            }
-        }
+        CopyTile("Cookie header", account.cookie.take(42) + if (account.cookie.length > 42) "\u2026" else "") { onCopy("Cookie header", account.cookie) }
+        Spacer(Modifier.height(8.dp))
+        CopyTile("SAPISID", CookieParser.sapisid(account.cookie)?.take(18)?.plus("\u2026") ?: "not present") { CookieParser.sapisid(account.cookie)?.let { onCopy("SAPISID", it) } }
+        Spacer(Modifier.height(8.dp))
+        CopyTile("visitorData", account.visitorData.take(24) + if (account.visitorData.length > 24) "\u2026" else "") { onCopy("visitorData", account.visitorData) }
+        Spacer(Modifier.height(8.dp))
+        CopyTile("dataSyncId", account.dataSyncId.ifBlank { "not captured" }) { onCopy("dataSyncId", account.dataSyncId) }
+        Spacer(Modifier.height(8.dp))
+        CopyTile("authUser", account.authUser) { onCopy("authUser", account.authUser) }
         Spacer(Modifier.height(20.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             FilledTonalButton(onClick = { onValidate(account) }, modifier = Modifier.weight(1f)) {
@@ -963,7 +1083,8 @@ private fun HelpScreen(look: String, onLookChange: (String) -> Unit) {
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Looks.names.take(4).forEach { name ->
-                AssistChip(
+                FilterChip(
+                    selected = look == name,
                     onClick = { onLookChange(name) },
                     label = { Text(name) },
                     modifier = Modifier.weight(1f),
@@ -973,16 +1094,15 @@ private fun HelpScreen(look: String, onLookChange: (String) -> Unit) {
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Looks.names.drop(4).forEach { name ->
-                AssistChip(
+                FilterChip(
+                    selected = look == name,
                     onClick = { onLookChange(name) },
-                    label = { Text(if (name == look) "\u2713 $name" else name) },
+                    label = { Text(name) },
                     modifier = Modifier.weight(1f),
                 )
             }
         }
-        if (look in Looks.names.take(4)) {
-            Text("Current: $look", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        Text("Current: $look", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(20.dp))
         Text("Shizuku (optional)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(4.dp))
