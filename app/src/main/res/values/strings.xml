@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TuneVault</string>
+    <string name="widget_name">Account token</string>
+    <string name="widget_pick_account">Choose account for widget</string>
+    <string name="widget_description">Tap to copy this account\'s full login token for Metrolist, Prism, BitChord or LastWave.</string>
+</resources>

@@ -1,0 +1,758 @@
+package com.tunevault.helper
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.tunevault.helper.auth.CookieParser
+import com.tunevault.helper.model.AccountStatus
+import com.tunevault.helper.model.GoogleAccount
+import com.tunevault.helper.model.ScrobbleKeys
+import com.tunevault.helper.model.Vault
+import com.tunevault.helper.net.AccountValidator
+import com.tunevault.helper.net.Scrobblers
+import com.tunevault.helper.ui.CapturedSession
+import com.tunevault.helper.ui.LoginWebViewScreen
+import com.tunevault.helper.ui.clearGoogleCookies
+import com.tunevault.helper.vault.CryptoVault
+import com.tunevault.helper.widget.AccountWidget
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.abs
+
+/** Copies and schedules a clipboard clear after 60 s (tokens are credentials). */
+fun copySecret(context: Context, label: String, text: String) {
+    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
+    clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+    Toast.makeText(context, "Copied — clears in 60 s", Toast.LENGTH_SHORT).show()
+    Handler(Looper.getMainLooper()).postDelayed({
+        runCatching {
+            val current = clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+            if (current == text) clipboard.clearPrimaryClip()
+        }
+    }, 60_000)
+}
+
+private fun hueFor(id: String): Float = (abs(id.hashCode()) % 360).toFloat()
+
+private val dateFmt = SimpleDateFormat("MMM d, HH:mm", Locale.getDefault())
+
+sealed interface Sheet {
+    data object Accounts : Sheet
+    data object Keys : Sheet
+    data object Help : Sheet
+    data class Detail(val accountId: String) : Sheet
+    data object AddMethod : Sheet
+    data object AddWeb : Sheet
+    data object AddPaste : Sheet
+    data class RefreshWeb(val accountId: String) : Sheet
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            val dark = androidx.compose.foundation.isSystemInDarkTheme()
+            val scheme = if (dark) dynamicDarkColorScheme(this) else dynamicLightColorScheme(this)
+            MaterialTheme(colorScheme = scheme) {
+                TuneVaultRoot()
+            }
+        }
+    }
+}
+
+/** Returned to by Last.fm browser authorization (deep link tunevault://lastfm?token=…). */
+class LastFmCallbackActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val token = intent?.data?.getQueryParameter("token").orEmpty()
+        val vault = CryptoVault(this)
+        val state = vault.load()
+        Thread {
+            val session = if (token.isNotBlank() && state.scrobble.lastFmApiKey.isNotBlank()) {
+                runCatching {
+                    Scrobblers.lastFmExchange(state.scrobble.lastFmApiKey, state.scrobble.lastFmSecret, token)
+                }.getOrNull()
+            } else null
+            runOnUiThread {
+                if (session != null) {
+                    state.scrobble = state.scrobble.copy(
+                        lastFmUsername = session.username,
+                        lastFmSession = session.sessionKey,
+                    )
+                    vault.save(state)
+                    Toast.makeText(this, "Last.fm connected as ${session.username}", Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(this, "Last.fm sign-in failed — check keys and try again", Toast.LENGTH_LONG).show()
+                }
+                startActivity(Intent(this, MainActivity::class.java))
+                finish()
+            }
+        }.start()
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TuneVaultRoot() {
+    val context = LocalContext.current
+    val crypto = remember { CryptoVault(context.applicationContext) }
+    var vaultState by remember { mutableStateOf(crypto.load()) }
+    var sheet by remember { mutableStateOf<Sheet>(Sheet.Accounts) }
+    val scope = rememberCoroutineScope()
+
+    fun save(vault: Vault) {
+        crypto.save(vault)
+        vaultState = vault
+        AccountWidget.refreshAll(context.applicationContext)
+    }
+
+    fun upsert(account: GoogleAccount) {
+        val next = vaultState.accounts.toMutableList()
+        val idx = next.indexOfFirst { it.id == account.id }
+        if (idx >= 0) next[idx] = account else next.add(account)
+        save(vaultState.copy(accounts = next, activeAccountId = account.id))
+    }
+
+    fun validate(account: GoogleAccount) {
+        scope.launch(Dispatchers.IO) {
+            val result = AccountValidator.validate(account)
+            val visitor = if (account.visitorData.isBlank()) AccountValidator.fetchFreshVisitorData() ?: "" else account.visitorData
+            val updated = account.copy(
+                status = if (result.valid) AccountStatus.VALID else AccountStatus.EXPIRED,
+                lastValidatedAt = System.currentTimeMillis(),
+                visitorData = visitor,
+                name = result.name.ifBlank { account.name },
+                email = result.email.ifBlank { account.email },
+                handle = result.handle.ifBlank { account.handle },
+            )
+            withContext(Dispatchers.Main) { upsert(updated) }
+        }
+    }
+
+    fun onCaptured(session: CapturedSession, replaceId: String?) {
+        val base = replaceId?.let { id -> vaultState.accounts.firstOrNull { it.id == id } }
+        val account = (base ?: GoogleAccount()).copy(
+            cookie = session.cookie,
+            visitorData = session.visitorData,
+            dataSyncId = CookieParser.sanitizeDataSyncId(session.dataSyncId),
+            authUser = session.authUser.ifBlank { "0" },
+            pageId = session.pageId,
+            status = AccountStatus.UNKNOWN,
+            lastValidatedAt = 0L,
+        )
+        clearGoogleCookies()
+        upsert(account)
+        validate(account)
+        sheet = Sheet.Accounts
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("TuneVault") },
+                actions = {
+                    if (sheet is Sheet.Accounts) {
+                        TextButton(onClick = { sheet = Sheet.AddMethod }) {
+                            Icon(Icons.Filled.Add, contentDescription = "Add account")
+                            Spacer(Modifier.width(4.dp))
+                            Text("Add account")
+                        }
+                    }
+                },
+            )
+        },
+        bottomBar = {
+            if (sheet is Sheet.Accounts || sheet is Sheet.Keys || sheet is Sheet.Help) {
+                NavigationBar {
+                    NavigationBarItem(
+                        selected = sheet is Sheet.Accounts,
+                        onClick = { sheet = Sheet.Accounts },
+                        icon = { Icon(Icons.Filled.Home, contentDescription = null) },
+                        label = { Text("Accounts") },
+                    )
+                    NavigationBarItem(
+                        selected = sheet is Sheet.Keys,
+                        onClick = { sheet = Sheet.Keys },
+                        icon = { Icon(Icons.Filled.Lock, contentDescription = null) },
+                        label = { Text("Keys") },
+                    )
+                    NavigationBarItem(
+                        selected = sheet is Sheet.Help,
+                        onClick = { sheet = Sheet.Help },
+                        icon = { Icon(Icons.Filled.Person, contentDescription = null) },
+                        label = { Text("Help") },
+                    )
+                }
+            }
+        },
+    ) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            when (val current = sheet) {
+                Sheet.Accounts -> AccountsScreen(
+                    vault = vaultState,
+                    onSelect = { sheet = Sheet.Detail(it) },
+                    onAdd = { sheet = Sheet.AddMethod },
+                    onValidate = { validate(it) },
+                )
+                is Sheet.Detail -> AccountDetailScreen(
+                    account = vaultState.accounts.firstOrNull { it.id == current.accountId },
+                    onBack = { sheet = Sheet.Accounts },
+                    onCopy = { label, text -> copySecret(context, label, text) },
+                    onValidate = { validate(it) },
+                    onRefresh = { sheet = Sheet.RefreshWeb(it) },
+                    onDelete = { acc ->
+                        val next = vaultState.accounts.filter { it.id != acc.id }.toMutableList()
+                        save(vaultState.copy(accounts = next, activeAccountId = next.firstOrNull()?.id))
+                        sheet = Sheet.Accounts
+                    },
+                )
+                Sheet.AddMethod -> AddMethodScreen(
+                    onWeb = { clearGoogleCookies(); sheet = Sheet.AddWeb },
+                    onPaste = { sheet = Sheet.AddPaste },
+                    onBack = { sheet = Sheet.Accounts },
+                )
+                Sheet.AddWeb -> LoginWebViewScreen(
+                    addingAccount = true,
+                    onCaptured = { onCaptured(it, replaceId = null) },
+                    onPasteInstead = { sheet = Sheet.AddPaste },
+                    onBack = { sheet = Sheet.Accounts },
+                )
+                is Sheet.RefreshWeb -> LoginWebViewScreen(
+                    addingAccount = false,
+                    onCaptured = { onCaptured(it, replaceId = current.accountId) },
+                    onPasteInstead = { sheet = Sheet.AddPaste },
+                    onBack = { sheet = Sheet.Detail(current.accountId) },
+                )
+                Sheet.AddPaste -> PasteAccountScreen(
+                    onBack = { sheet = Sheet.Accounts },
+                    onSave = { account ->
+                        upsert(account)
+                        validate(account)
+                        sheet = Sheet.Accounts
+                    },
+                )
+                Sheet.Keys -> KeysScreen(
+                    keys = vaultState.scrobble,
+                    onSave = { keys -> save(vaultState.copy(scrobble = keys)) },
+                    onCopy = { label, text -> copySecret(context, label, text) },
+                )
+                Sheet.Help -> HelpScreen()
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusChip(status: AccountStatus) {
+    val (label, color) = when (status) {
+        AccountStatus.VALID -> "Valid" to Color(0xFF34D399)
+        AccountStatus.EXPIRED -> "Expired" to Color(0xFFF87171)
+        AccountStatus.UNKNOWN -> "Not checked" to Color(0xFFFBBF24)
+    }
+    SuggestionChip(onClick = {}, label = { Text(label, color = color) })
+}
+
+@Composable
+private fun AccountsScreen(
+    vault: Vault,
+    onSelect: (String) -> Unit,
+    onAdd: () -> Unit,
+    onValidate: (GoogleAccount) -> Unit,
+) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+    ) {
+        if (vault.accounts.isEmpty()) {
+            Spacer(Modifier.height(48.dp))
+            Box(
+                Modifier.size(96.dp).align(Alignment.CenterHorizontally)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Filled.Person, contentDescription = null, modifier = Modifier.size(44.dp))
+            }
+            Spacer(Modifier.height(20.dp))
+            Text(
+                "No accounts yet",
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Sign in once and TuneVault keeps each login ready to copy into Metrolist, Prism, BitChord or LastWave.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            )
+            Spacer(Modifier.height(24.dp))
+            Button(onClick = onAdd, modifier = Modifier.align(Alignment.CenterHorizontally).height(54.dp)) {
+                Icon(Icons.Filled.Add, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Add your first account")
+            }
+            return@Column
+        }
+
+        Text(
+            "Tap an account to copy its token, or use its home-screen widget.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(14.dp))
+        vault.accounts.forEach { account ->
+            val hue = hueFor(account.id)
+            Card(
+                onClick = { onSelect(account.id) },
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Box(
+                    Modifier.fillMaxWidth().height(6.dp)
+                        .background(Brush.horizontalGradient(listOf(Color.hsv(hue, 0.65f, 0.55f), Color.hsv((hue + 45f) % 360f, 0.65f, 0.55f)))),
+                ) {}
+                Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(52.dp).clip(CircleShape)
+                            .background(Brush.linearGradient(listOf(Color.hsv(hue, 0.55f, 0.45f), Color.hsv((hue + 60f) % 360f, 0.55f, 0.45f)))),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(account.initials, color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(account.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            account.email.ifBlank { account.handle }.ifBlank { "Signed in" },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (account.lastValidatedAt > 0) {
+                            Text(
+                                "Checked ${dateFmt.format(Date(account.lastValidatedAt))}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    StatusChip(account.status)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+        FilledTonalButton(onClick = onAdd, modifier = Modifier.fillMaxWidth().height(50.dp)) {
+            Icon(Icons.Filled.Add, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text("Add another account")
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun AccountDetailScreen(
+    account: GoogleAccount?,
+    onBack: () -> Unit,
+    onCopy: (String, String) -> Unit,
+    onValidate: (GoogleAccount) -> Unit,
+    onRefresh: (String) -> Unit,
+    onDelete: (GoogleAccount) -> Unit,
+) {
+    if (account == null) {
+        Column(Modifier.fillMaxSize().padding(20.dp)) {
+            Text("Account not found.", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(12.dp))
+            Button(onClick = onBack) { Text("Back to accounts") }
+        }
+        return
+    }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val hue = hueFor(account.id)
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+    ) {
+        TextButton(onClick = onBack) { Text("← Accounts") }
+        Box(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
+                .background(Brush.linearGradient(listOf(Color.hsv(hue, 0.6f, 0.42f), Color.hsv((hue + 70f) % 360f, 0.6f, 0.42f))))
+                .padding(22.dp),
+        ) {
+            Column {
+                Text(account.displayName, style = MaterialTheme.typography.headlineSmall, color = Color.White, fontWeight = FontWeight.Bold)
+                Text(account.email.ifBlank { account.handle }, color = Color.White.copy(alpha = 0.85f))
+                Spacer(Modifier.height(10.dp))
+                StatusChip(account.status)
+            }
+        }
+        Spacer(Modifier.height(18.dp))
+        Button(
+            onClick = {
+                onCopy(
+                    "TuneVault token",
+                    CookieParser.buildTokenText(
+                        account.cookie, account.visitorData, account.dataSyncId, account.authUser,
+                        account.name, account.email, account.handle,
+                    ),
+                )
+            },
+            modifier = Modifier.fillMaxWidth().height(56.dp),
+            shape = RoundedCornerShape(18.dp),
+        ) { Text("Copy full token for Metrolist / Prism / BitChord") }
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(onClick = { onCopy("Cookie header", account.cookie) }, modifier = Modifier.weight(1f)) {
+                Text("Cookie header")
+            }
+            OutlinedButton(
+                onClick = { CookieParser.sapisid(account.cookie)?.let { onCopy("SAPISID", it) } },
+                modifier = Modifier.weight(1f),
+            ) { Text("SAPISID") }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(onClick = { onCopy("visitorData", account.visitorData) }, modifier = Modifier.weight(1f)) {
+                Text("visitorData")
+            }
+            OutlinedButton(onClick = { onCopy("dataSyncId", account.dataSyncId) }, modifier = Modifier.weight(1f)) {
+                Text("dataSyncId")
+            }
+        }
+        Spacer(Modifier.height(20.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FilledTonalButton(onClick = { onValidate(account) }, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Filled.Refresh, contentDescription = null)
+                Spacer(Modifier.width(6.dp)); Text("Validate now")
+            }
+            FilledTonalButton(onClick = { onRefresh(account.id) }, modifier = Modifier.weight(1f)) {
+                Text("Re-sign-in")
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Text(
+            if (account.lastValidatedAt > 0)
+                "Last checked ${dateFmt.format(Date(account.lastValidatedAt))}."
+            else "Not checked yet.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            "Google rotates cookies with no renewal API, so sessions eventually expire. TuneVault checks every 6 hours and tells you when to re-sign-in.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(24.dp))
+        TextButton(onClick = { confirmDelete = true }) {
+            Icon(Icons.Filled.Delete, contentDescription = null)
+            Spacer(Modifier.width(6.dp)); Text("Remove account")
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Remove this account?") },
+            text = { Text("Its saved cookie will be deleted from this device. Other accounts are unaffected.") },
+            confirmButton = {
+                TextButton(onClick = { confirmDelete = false; onDelete(account) }) { Text("Remove") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun AddMethodScreen(onWeb: () -> Unit, onPaste: () -> Unit, onBack: () -> Unit) {
+    Column(Modifier.fillMaxSize().padding(20.dp)) {
+        TextButton(onClick = onBack) { Text("← Accounts") }
+        Text("Add an account", style = MaterialTheme.typography.headlineSmall)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Sign in once here, then copy the token into any YTM client in one tap.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(24.dp))
+        Card(onClick = onWeb, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp)) {
+                Text("Sign in with Google", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                Text("Opens Google sign-in inside TuneVault and captures the session automatically. Best for phones.")
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Card(onClick = onPaste, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp)) {
+                Text("Paste token or cookie", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                Text("Paste a Metrolist token blob, a Cookie header, a browser JSON export, or a cookies.txt. Best if you already signed in on desktop.")
+            }
+        }
+    }
+}
+
+@Composable
+private fun PasteAccountScreen(onBack: () -> Unit, onSave: (GoogleAccount) -> Unit) {
+    var text by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf("") }
+    val parsed = remember(text) { if (text.isBlank()) null else CookieParser.parseToken(text) }
+    val hasSid = parsed?.let { CookieParser.hasAuthCookie(it.cookie) } == true
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
+        TextButton(onClick = onBack) { Text("← Back") }
+        Text("Paste token or cookie", style = MaterialTheme.typography.headlineSmall)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Accepts the ***INNERTUBE COOKIE*** token format, a raw Cookie header, browser JSON, or Netscape cookies.txt.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(18.dp))
+        OutlinedTextField(
+            value = text, onValueChange = { text = it },
+            label = { Text("Cookie / token text") },
+            placeholder = { Text("SAPISID=…; __Secure-3PAPISID=…; …") },
+            modifier = Modifier.fillMaxWidth().height(190.dp),
+            shape = RoundedCornerShape(18.dp),
+        )
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = name, onValueChange = { name = it },
+            label = { Text("Label (optional)") },
+            placeholder = { Text("e.g. Main, Work, Alt") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            shape = RoundedCornerShape(16.dp),
+        )
+        Spacer(Modifier.height(12.dp))
+        when {
+            text.isBlank() -> Text("Paste something above to check it.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            hasSid -> Text("Looks valid — contains SAPISID.", color = Color(0xFF34D399))
+            else -> Text("No SAPISID found — this won't sign requests yet.", color = Color(0xFFF87171))
+        }
+        Spacer(Modifier.height(20.dp))
+        Button(
+            onClick = {
+                val p = parsed ?: return@Button
+                onSave(
+                    GoogleAccount(
+                        name = name.ifBlank { p.accountName.orEmpty() },
+                        email = p.accountEmail.orEmpty(),
+                        handle = p.accountChannelHandle.orEmpty(),
+                        cookie = p.cookie,
+                        visitorData = p.visitorData.orEmpty(),
+                        dataSyncId = p.dataSyncId.orEmpty(),
+                        authUser = p.authUser ?: "0",
+                    ),
+                )
+            },
+            enabled = hasSid,
+            modifier = Modifier.fillMaxWidth().height(54.dp),
+            shape = RoundedCornerShape(18.dp),
+        ) { Text("Save account") }
+    }
+}
+
+@Composable
+private fun KeysScreen(
+    keys: ScrobbleKeys,
+    onSave: (ScrobbleKeys) -> Unit,
+    onCopy: (String, String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var username by remember(keys.lastFmUsername) { mutableStateOf(keys.lastFmUsername) }
+    var apiKey by remember(keys.lastFmApiKey) { mutableStateOf(keys.lastFmApiKey) }
+    var secret by remember(keys.lastFmSecret) { mutableStateOf(keys.lastFmSecret) }
+    var session by remember(keys.lastFmSession) { mutableStateOf(keys.lastFmSession) }
+    var lbToken by remember(keys.listenBrainzToken) { mutableStateOf(keys.listenBrainzToken) }
+    var lbMsg by remember { mutableStateOf("") }
+    var lfmMsg by remember { mutableStateOf("") }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
+        Text("API keys", style = MaterialTheme.typography.headlineSmall)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Everything TuneVault stores here stays on this device, encrypted.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(24.dp))
+
+        Text("Last.fm", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        Text("Create an API account at last.fm/api/account/create, paste key + secret, then authorize in the browser. TuneVault keeps the long-lived session key.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(14.dp))
+        OutlinedTextField(username, { username = it }, label = { Text("Username") }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp))
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(apiKey, { apiKey = it }, label = { Text("API key") }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp))
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(secret, { secret = it }, label = { Text("API secret") }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp))
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(session, { session = it }, label = { Text("Session key (sk)") }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp))
+        if (lfmMsg.isNotBlank()) { Spacer(Modifier.height(8.dp)); Text(lfmMsg, style = MaterialTheme.typography.bodySmall) }
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FilledTonalButton(
+                onClick = {
+                    onSave(keys.copy(lastFmUsername = username, lastFmApiKey = apiKey, lastFmSecret = secret, lastFmSession = session))
+                    lfmMsg = "Saved."
+                },
+                modifier = Modifier.weight(1f),
+            ) { Text("Save") }
+            OutlinedButton(
+                onClick = {
+                    if (apiKey.isBlank()) { lfmMsg = "Paste your API key first." }
+                    else {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Scrobblers.lastFmAuthUrl(apiKey))))
+                    }
+                },
+                modifier = Modifier.weight(1f),
+            ) { Text("Authorize in browser") }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(
+                onClick = {
+                    scope.launch(Dispatchers.IO) {
+                        val user = Scrobblers.lastFmValidate(apiKey, secret, session)
+                        withContext(Dispatchers.Main) {
+                            lfmMsg = if (user != null) "Connected as $user" else "Session invalid — authorize again."
+                        }
+                    }
+                },
+                modifier = Modifier.weight(1f),
+            ) { Text("Validate session") }
+            OutlinedButton(
+                onClick = { if (session.isNotBlank()) onCopy("Last.fm session key", session) },
+                modifier = Modifier.weight(1f),
+            ) { Text("Copy session key") }
+        }
+
+        Spacer(Modifier.height(32.dp))
+        Text("ListenBrainz", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        Text("Copy your user token from listenbrainz.org settings. TuneVault validates it live.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(14.dp))
+        OutlinedTextField(lbToken, { lbToken = it }, label = { Text("User token") }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp))
+        if (lbMsg.isNotBlank()) { Spacer(Modifier.height(8.dp)); Text(lbMsg, style = MaterialTheme.typography.bodySmall) }
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FilledTonalButton(
+                onClick = {
+                    onSave(keys.copy(listenBrainzToken = lbToken))
+                    lbMsg = "Saved."
+                },
+                modifier = Modifier.weight(1f),
+            ) { Text("Save") }
+            OutlinedButton(
+                onClick = {
+                    scope.launch(Dispatchers.IO) {
+                        val result = Scrobblers.listenBrainzValidate(lbToken)
+                        withContext(Dispatchers.Main) {
+                            lbMsg = if (result.valid) "Valid token for ${result.username}" else "Token rejected."
+                            if (result.valid) onSave(keys.copy(listenBrainzToken = lbToken, listenBrainzUsername = result.username))
+                        }
+                    }
+                },
+                modifier = Modifier.weight(1f),
+            ) { Text("Validate") }
+            OutlinedButton(
+                onClick = { if (lbToken.isNotBlank()) onCopy("ListenBrainz token", lbToken) },
+                modifier = Modifier.weight(1f),
+            ) { Text("Copy") }
+        }
+        Spacer(Modifier.height(32.dp))
+    }
+}
+
+@Composable
+private fun HelpScreen() {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
+        Text("How TuneVault works", style = MaterialTheme.typography.headlineSmall)
+        Spacer(Modifier.height(16.dp))
+        HelpSection("One sign-in, many accounts", "Sign in once per Google account inside TuneVault's browser. Each login is stored independently and encrypted on this device. Your home-screen widget is bound to one account and copies that account's token on tap.")
+        HelpSection("Pasting from desktop", "In Chrome/Firefox on music.youtube.com, open DevTools → Network, reload, click a request to youtubei/v1, and copy its Cookie header — or use a cookie-editor export (JSON) or cookies.txt. TuneVault accepts all three, plus Metrolist's ***INNERTUBE COOKIE*** token format.")
+        HelpSection("Will my login last forever?", "Honestly: no credential lasts forever. Google rotates session cookies and there is no refresh API. TuneVault re-checks every account every 6 hours, warns you before (not after) it matters, and re-sign-in takes under a minute. __Secure-3PAPISID cookies tend to survive longest.")
+        HelpSection("Where do the copies go?", "Metrolist, Prism, BitChord and LastWave all accept the same token text under their account / token-login screens. TuneVault only copies on your tap, and clears the clipboard after 60 seconds.")
+        HelpSection("Privacy", "No server, no analytics, no tracking. The vault is AES-256-GCM sealed with a device Keystore key and excluded from backups. Removing an account deletes its credentials here — sign out on Google too if you want the session fully revoked.")
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun HelpSection(title: String, body: String) {
+    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+    Spacer(Modifier.height(6.dp))
+    Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Spacer(Modifier.height(18.dp))
+}
