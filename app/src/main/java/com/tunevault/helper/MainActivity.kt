@@ -120,6 +120,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.AssistChip
 import com.tunevault.helper.shizuku.ShizukuHelper
+import com.tunevault.helper.ui.AppearanceState
+import com.tunevault.helper.ui.IconSwitcher
 import com.tunevault.helper.ui.Looks
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -192,6 +194,20 @@ private val ManropeFamily: FontFamily
         Font(R.font.manrope_800, FontWeight.Black),
     )
 
+private val OutfitFamily: FontFamily
+    get() = FontFamily(
+        Font(R.font.outfit_400, FontWeight.Normal),
+        Font(R.font.outfit_500, FontWeight.Medium),
+        Font(R.font.outfit_600, FontWeight.SemiBold),
+        Font(R.font.outfit_700, FontWeight.Bold),
+    )
+
+private fun resolveFontFamily(name: String): FontFamily = when (name) {
+    "System" -> FontFamily.Default
+    "Outfit" -> OutfitFamily
+    else -> ManropeFamily
+}
+
 private fun Typography.withManrope(f: FontFamily): Typography = Typography(
     displayLarge = displayLarge.copy(fontFamily = f),
     displayMedium = displayMedium.copy(fontFamily = f),
@@ -237,66 +253,31 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
-            var look by remember { mutableStateOf(Looks.load(this)) }
-            var themeMode by remember {
-                mutableStateOf(getSharedPreferences("ui_prefs", MODE_PRIVATE).getString("theme_mode", "system") ?: "system")
+            var appearance by remember { mutableStateOf(AppearanceState.load(this)) }
+            fun applyAppearance(new: AppearanceState) {
+                val iconChanged = new.iconVariant != appearance.iconVariant
+                appearance = new
+                AppearanceState.save(this, new)
+                if (iconChanged) IconSwitcher.apply(this, new.iconVariant)
             }
-            var fontSizeKey by remember {
-                mutableStateOf(getSharedPreferences("ui_prefs", MODE_PRIVATE).getString("font_size", "M") ?: "M")
-            }
-            var cornerKey by remember {
-                mutableStateOf(getSharedPreferences("ui_prefs", MODE_PRIVATE).getString("corners", "Rounded") ?: "Rounded")
-            }
-            var reduceMotion by remember {
-                mutableStateOf(getSharedPreferences("ui_prefs", MODE_PRIVATE).getBoolean("reduce_motion", false))
-            }
-            val fontScale = when (fontSizeKey) { "S" -> 0.9f; "L" -> 1.15f; else -> 1.0f }
-            val cornerFactor = when (cornerKey) { "Compact" -> 0.65f; "Extra round" -> 1.35f; else -> 1.0f }
-            val shapes = remember(cornerFactor) { scaledShapes(cornerFactor) }
-            val dark = when (themeMode) {
+            val dark = when (appearance.themeMode) {
                 "light" -> false
                 "dark" -> true
                 else -> systemDark
             }
+            val shapes = remember(appearance.cornerFactor) { scaledShapes(appearance.cornerFactor) }
             val density = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density * appearance.densityFactor, appearance.fontScale),
+            ) {
                 MaterialTheme(
-                    colorScheme = Looks.scheme(this, look, dark),
-                    typography = Typography().withManrope(ManropeFamily),
+                    colorScheme = Looks.scheme(this, appearance.look, dark, appearance.accentHex, appearance.pureBlack),
+                    typography = Typography().withManrope(resolveFontFamily(appearance.fontFamily)),
                     shapes = shapes,
                 ) {
                     TuneVaultRoot(
-                        look = look,
-                        onLookChange = { look = it; Looks.save(this, it) },
-                        themeMode = themeMode,
-                        onThemeModeChange = {
-                            themeMode = it
-                            getSharedPreferences("ui_prefs", MODE_PRIVATE).edit().putString("theme_mode", it).apply()
-                        },
-                        fontSizeKey = fontSizeKey,
-                        onFontSizeChange = {
-                            fontSizeKey = it
-                            getSharedPreferences("ui_prefs", MODE_PRIVATE).edit().putString("font_size", it).apply()
-                        },
-                        cornerKey = cornerKey,
-                        onCornerChange = {
-                            cornerKey = it
-                            getSharedPreferences("ui_prefs", MODE_PRIVATE).edit().putString("corners", it).apply()
-                        },
-                        reduceMotion = reduceMotion,
-                        onReduceMotionChange = {
-                            reduceMotion = it
-                            getSharedPreferences("ui_prefs", MODE_PRIVATE).edit().putBoolean("reduce_motion", it).apply()
-                        },
-                        onApplyLookCode = { code ->
-                            val parts = code.trim().removePrefix("TV1:").split(":")
-                            if (parts.size >= 3) {
-                                look = parts[0].ifBlank { look }; Looks.save(this, look)
-                                themeMode = parts[1]; getSharedPreferences("ui_prefs", MODE_PRIVATE).edit().putString("theme_mode", parts[1]).apply()
-                                if (parts.size > 2) { fontSizeKey = parts[2]; getSharedPreferences("ui_prefs", MODE_PRIVATE).edit().putString("font_size", parts[2]).apply() }
-                                if (parts.size > 3) { cornerKey = parts[3]; getSharedPreferences("ui_prefs", MODE_PRIVATE).edit().putString("corners", parts[3]).apply() }
-                            }
-                        },
+                        appearance = appearance,
+                        onAppearanceChange = { applyAppearance(it) },
                     )
                 }
             }
@@ -399,17 +380,8 @@ private fun FloatingNavBar(current: Sheet, onSelect: (Sheet) -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TuneVaultRoot(
-    look: String,
-    onLookChange: (String) -> Unit,
-    themeMode: String,
-    onThemeModeChange: (String) -> Unit,
-    fontSizeKey: String,
-    onFontSizeChange: (String) -> Unit,
-    cornerKey: String,
-    onCornerChange: (String) -> Unit,
-    reduceMotion: Boolean,
-    onReduceMotionChange: (Boolean) -> Unit,
-    onApplyLookCode: (String) -> Unit,
+    appearance: AppearanceState,
+    onAppearanceChange: (AppearanceState) -> Unit,
 ) {
     val context = LocalContext.current
     val crypto = remember { CryptoVault(context.applicationContext) }
@@ -531,7 +503,7 @@ private fun TuneVaultRoot(
             AnimatedContent(
                 targetState = sheet,
                 transitionSpec = {
-                    if (reduceMotion) {
+                    if (appearance.reduceMotion) {
                         fadeIn(androidx.compose.animation.core.tween(120)) togetherWith
                             fadeOut(androidx.compose.animation.core.tween(120))
                     } else {
@@ -543,6 +515,7 @@ private fun TuneVaultRoot(
             ) { current ->
             when (val currentSheet = current) {
                 Sheet.Accounts -> AccountsScreen(
+                    cardStyle = appearance.cardStyle,
                     vault = vaultState,
                     onSelect = { sheet = Sheet.Detail(it) },
                     onAdd = { sheet = Sheet.AddMethod },
@@ -603,12 +576,8 @@ private fun TuneVaultRoot(
                     onCopy = { label, text -> copySecret(context, label, text) },
                 )
                 Sheet.Settings -> SettingsScreen(
-                    look = look, onLookChange = onLookChange,
-                    themeMode = themeMode, onThemeModeChange = onThemeModeChange,
-                    fontSizeKey = fontSizeKey, onFontSizeChange = onFontSizeChange,
-                    cornerKey = cornerKey, onCornerChange = onCornerChange,
-                    reduceMotion = reduceMotion, onReduceMotionChange = onReduceMotionChange,
-                    onApplyLookCode = onApplyLookCode,
+                    appearance = appearance,
+                    onAppearanceChange = onAppearanceChange,
                 )
             }
             }
@@ -634,6 +603,7 @@ private fun AccountsScreen(
     onValidate: (GoogleAccount) -> Unit,
     onValidateAll: () -> Unit = {},
     onQuickCopy: (GoogleAccount) -> Unit = {},
+    cardStyle: String = "Gradient",
 ) {
     val context = LocalContext.current
     Column(
@@ -699,12 +669,35 @@ private fun AccountsScreen(
             Card(
                 onClick = { onSelect(account.id) },
                 shape = RoundedCornerShape(28.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (cardStyle == "Glass") {
+                        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainer
+                    },
+                ),
+                border = if (cardStyle == "Glass") {
+                    androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
+                } else null,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Box(
                     Modifier.fillMaxWidth().height(64.dp)
-                        .background(Brush.horizontalGradient(listOf(Color.hsv(hue, 0.62f, 0.52f), Color.hsv((hue + 55f) % 360f, 0.62f, 0.52f)))),
+                        .then(
+                            if (cardStyle == "Flat") {
+                                Modifier.background(MaterialTheme.colorScheme.primaryContainer)
+                            } else {
+                                val alphaScale = if (cardStyle == "Glass") 0.55f else 1f
+                                Modifier.background(
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            Color.hsv(hue, 0.62f, 0.52f).copy(alpha = alphaScale),
+                                            Color.hsv((hue + 55f) % 360f, 0.62f, 0.52f).copy(alpha = alphaScale),
+                                        ),
+                                    ),
+                                )
+                            },
+                        ),
                 ) {
                     Box(
                         Modifier.align(Alignment.BottomStart).padding(start = 18.dp, bottom = 12.dp)
@@ -1387,17 +1380,8 @@ private fun KeysScreen(
 
 @Composable
 private fun SettingsScreen(
-    look: String,
-    onLookChange: (String) -> Unit,
-    themeMode: String,
-    onThemeModeChange: (String) -> Unit,
-    fontSizeKey: String,
-    onFontSizeChange: (String) -> Unit,
-    cornerKey: String,
-    onCornerChange: (String) -> Unit,
-    reduceMotion: Boolean,
-    onReduceMotionChange: (Boolean) -> Unit,
-    onApplyLookCode: (String) -> Unit,
+    appearance: AppearanceState,
+    onAppearanceChange: (AppearanceState) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1406,14 +1390,45 @@ private fun SettingsScreen(
         Text("How TuneVault works", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(16.dp))
         Text("Appearance", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
+        // Live preview: this mini card uses the theme being edited.
+        Card(
+            shape = RoundedCornerShape(28.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Box(
+                Modifier.fillMaxWidth().height(44.dp)
+                    .background(Brush.horizontalGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary))),
+            )
+            Row(Modifier.padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(42.dp).clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("A", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Ada Lovelace", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("ada@example.com", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                StatusChip(AccountStatus.VALID)
+            }
+            Row(Modifier.padding(horizontal = 18.dp).padding(bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {}, modifier = Modifier.weight(1f)) { Text("Copy token", maxLines = 1) }
+                FilledTonalButton(onClick = {}) { Icon(Icons.Filled.Refresh, contentDescription = null) }
+            }
+        }
+        Spacer(Modifier.height(18.dp))
         Text("Theme", style = MaterialTheme.typography.titleSmall)
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for ((value, label) in listOf("system" to "System", "light" to "Light", "dark" to "Dark")) {
                 FilterChip(
-                    selected = themeMode == value,
-                    onClick = { onThemeModeChange(value) },
+                    selected = appearance.themeMode == value,
+                    onClick = { onAppearanceChange(appearance.copy(themeMode = value)) },
                     label = { Text(label) },
                     modifier = Modifier.weight(1f),
                 )
@@ -1461,8 +1476,8 @@ private fun SettingsScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for ((value, label) in listOf("S" to "Small", "M" to "Medium", "L" to "Large")) {
                 FilterChip(
-                    selected = fontSizeKey == value,
-                    onClick = { onFontSizeChange(value) },
+                    selected = appearance.fontSize == value,
+                    onClick = { onAppearanceChange(appearance.copy(fontSize = value)) },
                     label = { Text(label) },
                     modifier = Modifier.weight(1f),
                 )
@@ -1474,8 +1489,91 @@ private fun SettingsScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (value in listOf("Compact", "Rounded", "Extra round")) {
                 FilterChip(
-                    selected = cornerKey == value,
-                    onClick = { onCornerChange(value) },
+                    selected = appearance.corners == value,
+                    onClick = { onAppearanceChange(appearance.copy(corners = value)) },
+                    label = { Text(value, maxLines = 1) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Text("Font family", style = MaterialTheme.typography.titleSmall)
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (value in listOf("System", "Manrope", "Outfit")) {
+                FilterChip(
+                    selected = appearance.fontFamily == value,
+                    onClick = { onAppearanceChange(appearance.copy(fontFamily = value)) },
+                    label = { Text(value, maxLines = 1) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Text("Density", style = MaterialTheme.typography.titleSmall)
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (value in listOf("Compact", "Standard", "Roomy")) {
+                FilterChip(
+                    selected = appearance.density == value,
+                    onClick = { onAppearanceChange(appearance.copy(density = value)) },
+                    label = { Text(value, maxLines = 1) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Text("Accent color", style = MaterialTheme.typography.titleSmall)
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            val swatches = listOf(
+                "" to "Auto", "6750A4" to "Violet", "0369A1" to "Ocean", "BE185D" to "Rose",
+                "15803D" to "Forest", "B45309" to "Amber", "0F766E" to "Teal", "1C1B1F" to "Ink",
+            )
+            swatches.forEach { (hex, label) ->
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        Modifier.size(36.dp).clip(CircleShape)
+                            .background(if (hex.isEmpty()) MaterialTheme.colorScheme.surfaceContainerHighest else Color(0xFF000000L or hex.toInt(16).toLong()))
+                            .clickable { onAppearanceChange(appearance.copy(accentHex = hex)) }
+                            .padding(2.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (appearance.accentHex == hex) Icon(Icons.Filled.Check, contentDescription = label, tint = Color.White, modifier = Modifier.size(16.dp))
+                    }
+                    Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Pure black (AMOLED)", style = MaterialTheme.typography.titleSmall)
+                Text("True-black surfaces in dark theme", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            androidx.compose.material3.Switch(checked = appearance.pureBlack, onCheckedChange = { onAppearanceChange(appearance.copy(pureBlack = it)) })
+        }
+        Spacer(Modifier.height(16.dp))
+        Text("Account cards", style = MaterialTheme.typography.titleSmall)
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (value in listOf("Flat", "Gradient", "Glass")) {
+                FilterChip(
+                    selected = appearance.cardStyle == value,
+                    onClick = { onAppearanceChange(appearance.copy(cardStyle = value)) },
+                    label = { Text(value, maxLines = 1) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Text("App icon", style = MaterialTheme.typography.titleSmall)
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (value in listOf("Violet", "Mono", "Sunset")) {
+                FilterChip(
+                    selected = appearance.iconVariant == value,
+                    onClick = { onAppearanceChange(appearance.copy(iconVariant = value)) },
                     label = { Text(value, maxLines = 1) },
                     modifier = Modifier.weight(1f),
                 )
@@ -1487,7 +1585,7 @@ private fun SettingsScreen(
                 Text("Reduce motion", style = MaterialTheme.typography.titleSmall)
                 Text("Fade-only transitions, no sliding", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            androidx.compose.material3.Switch(checked = reduceMotion, onCheckedChange = onReduceMotionChange)
+            androidx.compose.material3.Switch(checked = appearance.reduceMotion, onCheckedChange = { onAppearanceChange(appearance.copy(reduceMotion = it)) })
         }
         Spacer(Modifier.height(18.dp))
         Text("Share this look", style = MaterialTheme.typography.titleSmall)
@@ -1501,7 +1599,7 @@ private fun SettingsScreen(
         var lookImport by remember { mutableStateOf("") }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedButton(
-                onClick = { copySecret(context, "TuneVault look", "TV1:$look:$themeMode:$fontSizeKey:$cornerKey") },
+                onClick = { copySecret(context, "TuneVault look", appearance.encode()) },
                 modifier = Modifier.weight(1f),
             ) { Text("Copy my look code", maxLines = 1) }
         }
@@ -1513,8 +1611,55 @@ private fun SettingsScreen(
                 modifier = Modifier.weight(1f), singleLine = true, shape = RoundedCornerShape(16.dp),
             )
             FilledTonalButton(
-                onClick = { lookImport.trim().takeIf { it.startsWith("TV1:") }?.let(onApplyLookCode) },
+                onClick = { AppearanceState.decode(lookImport)?.let(onAppearanceChange) },
             ) { Text("Apply", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+        Spacer(Modifier.height(20.dp))
+        Text("Saved looks", style = MaterialTheme.typography.titleSmall)
+        Spacer(Modifier.height(8.dp))
+        var lookName by remember { mutableStateOf("") }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(
+                value = lookName, onValueChange = { lookName = it },
+                label = { Text("Name this look") },
+                modifier = Modifier.weight(1f), singleLine = true, shape = RoundedCornerShape(16.dp),
+            )
+            FilledTonalButton(
+                onClick = {
+                    if (lookName.isNotBlank()) {
+                        val prefs = context.getSharedPreferences("ui_prefs", android.content.Context.MODE_PRIVATE)
+                        val saved = prefs.getStringSet("saved_looks", emptySet()).orEmpty().toMutableSet()
+                        saved.add("${lookName.trim()}|${appearance.encode()}")
+                        prefs.edit().putStringSet("saved_looks", saved).apply()
+                        lookName = ""
+                    }
+                },
+            ) { Text("Save") }
+        }
+        val savedLooks = remember(appearance) {
+            context.getSharedPreferences("ui_prefs", android.content.Context.MODE_PRIVATE)
+                .getStringSet("saved_looks", emptySet()).orEmpty().toList().sorted()
+        }
+        savedLooks.forEach { entry ->
+            val parts = entry.split("|", limit = 2)
+            if (parts.size == 2) {
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainer)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(parts[0], style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    TextButton(onClick = { AppearanceState.decode(parts[1])?.let(onAppearanceChange) }) { Text("Apply") }
+                    TextButton(onClick = {
+                        val prefs = context.getSharedPreferences("ui_prefs", android.content.Context.MODE_PRIVATE)
+                        val saved = prefs.getStringSet("saved_looks", emptySet()).orEmpty().toMutableSet()
+                        saved.remove(entry)
+                        prefs.edit().putStringSet("saved_looks", saved).apply()
+                    }) { Text("Delete") }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
         }
         Spacer(Modifier.height(24.dp))
         Text("Look", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -1524,8 +1669,8 @@ private fun SettingsScreen(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Looks.names.take(4).forEach { name ->
                 FilterChip(
-                    selected = look == name,
-                    onClick = { onLookChange(name) },
+                    selected = appearance.look == name,
+                    onClick = { onAppearanceChange(appearance.copy(look = name)) },
                     label = { Text(name) },
                     modifier = Modifier.weight(1f),
                 )
@@ -1535,14 +1680,14 @@ private fun SettingsScreen(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Looks.names.drop(4).forEach { name ->
                 FilterChip(
-                    selected = look == name,
-                    onClick = { onLookChange(name) },
+                    selected = appearance.look == name,
+                    onClick = { onAppearanceChange(appearance.copy(look = name)) },
                     label = { Text(name) },
                     modifier = Modifier.weight(1f),
                 )
             }
         }
-        Text("Current: $look", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Current: ${appearance.look}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(20.dp))
         Text("Shizuku (optional)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(4.dp))

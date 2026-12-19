@@ -34,16 +34,44 @@ object Looks {
         else -> null
     }
 
-    fun scheme(context: Context, look: String, dark: Boolean): ColorScheme {
+    fun scheme(
+        context: Context,
+        look: String,
+        dark: Boolean,
+        accentHex: String = "",
+        pureBlack: Boolean = false,
+    ): ColorScheme {
         val base = if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        val accent = accentFor(look, dark) ?: return base
-        return base.copy(
+        val accent = accentFor(look, dark)
+        var scheme = if (accent != null) base.copy(
             primary = accent.primary,
             secondary = accent.secondary,
             tertiary = accent.tertiary,
             primaryContainer = accent.primary.copy(alpha = 0.30f),
             secondaryContainer = accent.secondary.copy(alpha = 0.25f),
-        )
+        ) else base
+        val custom = accentHex.trim().removePrefix("#")
+            .takeIf { it.length == 6 && it.all { c -> c.isDigit() || c in 'a'..'f' || c in 'A'..'F' } }
+            ?.let { Color(0xFF000000L or it.toInt(16).toLong()) }
+        if (custom != null) {
+            scheme = scheme.copy(
+                primary = custom,
+                secondary = custom.copy(alpha = 0.85f),
+                primaryContainer = custom.copy(alpha = 0.30f),
+            )
+        }
+        if (pureBlack && dark) {
+            scheme = scheme.copy(
+                background = Color.Black,
+                surface = Color.Black,
+                surfaceContainerLowest = Color.Black,
+                surfaceContainerLow = Color(0xFF0A0A0A),
+                surfaceContainer = Color(0xFF101010),
+                surfaceContainerHigh = Color(0xFF161616),
+                surfaceContainerHighest = Color(0xFF1C1C1C),
+            )
+        }
+        return scheme
     }
 
     fun load(context: Context): String =
