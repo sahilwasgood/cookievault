@@ -33,10 +33,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.Surface
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -99,6 +102,15 @@ import com.tunevault.helper.ui.LoginWebViewScreen
 import com.tunevault.helper.ui.clearGoogleCookies
 import com.tunevault.helper.vault.CryptoVault
 import com.tunevault.helper.widget.AccountWidget
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.delay
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.AssistChip
@@ -112,17 +124,27 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 
-/** Copies and schedules a clipboard clear after 60 s (tokens are credentials). */
+fun clipboardClearSeconds(context: Context): Int =
+    context.getSharedPreferences("ui_prefs", Context.MODE_PRIVATE).getInt("clip_clear_seconds", 60)
+
+/** Copies and schedules a clipboard clear (tokens are credentials). */
 fun copySecret(context: Context, label: String, text: String) {
     val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
     clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
-    Toast.makeText(context, "Copied — clears in 60 s", Toast.LENGTH_SHORT).show()
-    Handler(Looper.getMainLooper()).postDelayed({
-        runCatching {
-            val current = clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
-            if (current == text) clipboard.clearPrimaryClip()
-        }
-    }, 60_000)
+    val clearSecs = clipboardClearSeconds(context)
+    Toast.makeText(
+        context,
+        if (clearSecs > 0) "Copied \u2014 clears in ${clearSecs}s" else "Copied",
+        Toast.LENGTH_SHORT,
+    ).show()
+    if (clearSecs > 0) {
+        Handler(Looper.getMainLooper()).postDelayed({
+            runCatching {
+                val current = clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+                if (current == text) clipboard.clearPrimaryClip()
+            }
+        }, clearSecs * 1000L)
+    }
 }
 
 private fun hueFor(id: String): Float = (abs(id.hashCode()) % 360).toFloat()
@@ -142,7 +164,7 @@ fun relativeTime(ts: Long): String {
 sealed interface Sheet {
     data object Accounts : Sheet
     data object Keys : Sheet
-    data object Help : Sheet
+    data object Settings : Sheet
     data class Detail(val accountId: String) : Sheet
     data object AddMethod : Sheet
     data object AddWeb : Sheet
@@ -181,8 +203,8 @@ private val expressiveShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
     small = RoundedCornerShape(12.dp),
     medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
-    extraLarge = RoundedCornerShape(28.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(32.dp),
 )
 
 class MainActivity : ComponentActivity() {
@@ -190,8 +212,16 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            val dark = androidx.compose.foundation.isSystemInDarkTheme()
+            val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
             var look by remember { mutableStateOf(Looks.load(this)) }
+            var themeMode by remember {
+                mutableStateOf(getSharedPreferences("ui_prefs", MODE_PRIVATE).getString("theme_mode", "system") ?: "system")
+            }
+            val dark = when (themeMode) {
+                "light" -> false
+                "dark" -> true
+                else -> systemDark
+            }
             MaterialTheme(
                 colorScheme = Looks.scheme(this, look, dark),
                 typography = Typography().withManrope(ManropeFamily),
@@ -200,6 +230,11 @@ class MainActivity : ComponentActivity() {
                 TuneVaultRoot(
                     look = look,
                     onLookChange = { look = it; Looks.save(this, it) },
+                    themeMode = themeMode,
+                    onThemeModeChange = {
+                        themeMode = it
+                        getSharedPreferences("ui_prefs", MODE_PRIVATE).edit().putString("theme_mode", it).apply()
+                    },
                 )
             }
         }
@@ -239,7 +274,72 @@ class LastFmCallbackActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TuneVaultRoot(look: String, onLookChange: (String) -> Unit) {
+private fun FloatingNavBar(current: Sheet, onSelect: (Sheet) -> Unit) {
+    Box(
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(32.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shadowElevation = 10.dp,
+            tonalElevation = 4.dp,
+        ) {
+            Row(
+                Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                data class Tab(val sheet: Sheet, val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
+                val tabs = listOf(
+                    Tab(Sheet.Accounts, "Accounts", Icons.Filled.AccountCircle),
+                    Tab(Sheet.Keys, "Keys", Icons.Filled.Lock),
+                    Tab(Sheet.Settings, "Settings", Icons.Filled.Settings),
+                )
+                tabs.forEach { tab ->
+                    val selected = current == tab.sheet
+                    val bg by animateColorAsState(
+                        if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                        label = "navBg",
+                    )
+                    val scale by animateFloatAsState(if (selected) 1.12f else 1f, label = "navScale")
+                    Column(
+                        Modifier.width(86.dp).clip(RoundedCornerShape(24.dp)).clickable { onSelect(tab.sheet) }
+                            .padding(vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            Modifier.clip(RoundedCornerShape(20.dp)).background(bg)
+                                .graphicsLayer { scaleX = scale; scaleY = scale }
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                tab.icon, contentDescription = tab.label,
+                                tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            tab.label,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 0.5.sp),
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TuneVaultRoot(
+    look: String,
+    onLookChange: (String) -> Unit,
+    themeMode: String,
+    onThemeModeChange: (String) -> Unit,
+) {
     val context = LocalContext.current
     val crypto = remember { CryptoVault(context.applicationContext) }
     var vaultState by remember { mutableStateOf(crypto.load()) }
@@ -337,27 +437,11 @@ private fun TuneVaultRoot(look: String, onLookChange: (String) -> Unit) {
             )
         },
         bottomBar = {
-            if (sheet is Sheet.Accounts || sheet is Sheet.Keys || sheet is Sheet.Help) {
-                NavigationBar {
-                    NavigationBarItem(
-                        selected = sheet is Sheet.Accounts,
-                        onClick = { sheet = Sheet.Accounts },
-                        icon = { Icon(Icons.Filled.Home, contentDescription = null) },
-                        label = { Text("Accounts") },
-                    )
-                    NavigationBarItem(
-                        selected = sheet is Sheet.Keys,
-                        onClick = { sheet = Sheet.Keys },
-                        icon = { Icon(Icons.Filled.Lock, contentDescription = null) },
-                        label = { Text("Keys") },
-                    )
-                    NavigationBarItem(
-                        selected = sheet is Sheet.Help,
-                        onClick = { sheet = Sheet.Help },
-                        icon = { Icon(Icons.Filled.Person, contentDescription = null) },
-                        label = { Text("Help") },
-                    )
-                }
+            if (sheet is Sheet.Accounts || sheet is Sheet.Keys || sheet is Sheet.Settings) {
+                FloatingNavBar(
+                    current = sheet,
+                    onSelect = { sheet = it },
+                )
             }
         },
     ) { padding ->
@@ -431,7 +515,10 @@ private fun TuneVaultRoot(look: String, onLookChange: (String) -> Unit) {
                     onSave = { keys -> save(vaultState.copy(scrobble = keys)) },
                     onCopy = { label, text -> copySecret(context, label, text) },
                 )
-                Sheet.Help -> HelpScreen(look = look, onLookChange = onLookChange)
+                Sheet.Settings -> SettingsScreen(
+                    look = look, onLookChange = onLookChange,
+                    themeMode = themeMode, onThemeModeChange = onThemeModeChange,
+                )
             }
             }
         }
@@ -592,10 +679,25 @@ private fun AccountsScreen(
 
 @Composable
 private fun CopyTile(title: String, preview: String, onClick: () -> Unit) {
+    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    var copied by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(copied) {
+        if (copied) {
+            delay(1600)
+            copied = false
+        }
+    }
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
             .background(MaterialTheme.colorScheme.surfaceContainer)
-            .clickable { onClick() }
+            .clickable {
+                onClick()
+                copied = true
+                if (context.getSharedPreferences("ui_prefs", android.content.Context.MODE_PRIVATE).getBoolean("haptics", true)) {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                }
+            }
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -603,10 +705,17 @@ private fun CopyTile(title: String, preview: String, onClick: () -> Unit) {
             Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             Text(preview, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }
-        Text("Copy", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+        if (copied) {
+            Icon(Icons.Filled.Check, contentDescription = null, tint = Color(0xFF34D399))
+            Spacer(Modifier.width(6.dp))
+            Text("Copied", color = Color(0xFF34D399), fontWeight = FontWeight.SemiBold)
+        } else {
+            Text("Copy", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AccountDetailScreen(
     account: GoogleAccount?,
@@ -627,6 +736,7 @@ private fun AccountDetailScreen(
     }
     var confirmDelete by remember { mutableStateOf(false) }
     var showQr by remember { mutableStateOf(false) }
+    var showClients by remember { mutableStateOf(false) }
     val hue = hueFor(account.id)
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
@@ -683,44 +793,21 @@ private fun AccountDetailScreen(
             account.cookie, account.visitorData, account.effectiveDataSyncId, account.authUser,
             account.name, account.email, account.handle,
         )
-        // Paste-capable clients (verified in source): Metrolist also exposes a
-        // token-login deep link. WebView-only clients (BitChord, Mochy, InnerTune)
-        // deliberately have no import surface, so they are not listed.
-        val clients = listOf(
-            Triple("Metrolist", listOf("com.metrolist.music"), "metrolist://token-login"),
-            Triple("Prism", listOf("com.prism.music", "com.prism.music.dev"), null),
-            Triple("LastWave", listOf("com.lastwave.app"), null),
-            Triple("Echo", listOf("echo.music.iad1tya"), null),
-            Triple("ArchiveTune", listOf("moe.rukamori.archivetune"), null),
-            Triple("vivi", listOf("com.vivi.vivimusic"), null),
-            Triple("Convx", listOf("com.convx.music"), null),
-            Triple("Muzza", listOf("com.maloy.muzza"), null),
-            Triple("Flow", listOf("io.github.aedev.flow"), null),
-            Triple("SimpMusic", listOf("com.maxrave.simpmusic"), null),
-        )
-        clients.chunked(3).forEach { rowClients ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                rowClients.forEach { (label, pkgs, deepLink) ->
-                    OutlinedButton(
-                        onClick = {
-                            onCopy("TuneVault token", token)
-                            val deep = deepLink?.let { link ->
-                                Intent(Intent.ACTION_VIEW, Uri.parse(link)).setPackage(pkgs.first())
-                                    .takeIf { it.resolveActivity(ctx.packageManager) != null }
-                            }
-                            val intent = deep
-                                ?: pkgs.firstNotNullOfOrNull { ctx.packageManager.getLaunchIntentForPackage(it) }
-                            if (intent != null) ctx.startActivity(intent)
-                            else Toast.makeText(ctx, "$label is not installed", Toast.LENGTH_SHORT).show()
-                        },
-                        modifier = Modifier.weight(1f),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp),
-                    ) { Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1) }
-                }
-                repeat(3 - rowClients.size) { Spacer(Modifier.weight(1f)) }
-            }
-            Spacer(Modifier.height(8.dp))
+        FilledTonalButton(
+            onClick = { showClients = true },
+            modifier = Modifier.fillMaxWidth().height(54.dp),
+            shape = RoundedCornerShape(18.dp),
+        ) {
+            Icon(Icons.Filled.Share, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text("Copy & open in your client")
         }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "Paste-capable clients only. BitChord, Mochy and InnerTune are WebView-only by design.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Spacer(Modifier.height(20.dp))
         Text("Pieces", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(10.dp))
@@ -765,6 +852,79 @@ private fun AccountDetailScreen(
             Spacer(Modifier.width(6.dp)); Text("Remove account")
         }
         Spacer(Modifier.height(24.dp))
+    }
+    if (showClients) {
+        val ctx = LocalContext.current
+        val sheetToken = CookieParser.buildTokenText(
+            account.cookie, account.visitorData, account.effectiveDataSyncId, account.authUser,
+            account.name, account.email, account.handle,
+        )
+        val clients = listOf(
+            Triple("Metrolist", listOf("com.metrolist.music"), "metrolist://token-login"),
+            Triple("Prism", listOf("com.prism.music", "com.prism.music.dev"), null),
+            Triple("LastWave", listOf("com.lastwave.app"), null),
+            Triple("Echo", listOf("echo.music.iad1tya"), null),
+            Triple("ArchiveTune", listOf("moe.rukamori.archivetune"), null),
+            Triple("vivi", listOf("com.vivi.vivimusic"), null),
+            Triple("Convx", listOf("com.convx.music"), null),
+            Triple("Muzza", listOf("com.maloy.muzza"), null),
+            Triple("Flow", listOf("io.github.aedev.flow"), null),
+            Triple("SimpMusic", listOf("com.maxrave.simpmusic"), null),
+        )
+        ModalBottomSheet(
+            onDismissRequest = { showClients = false },
+            shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+                Text("Open in", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(4.dp))
+                Text("Copies the token, then opens the app at its paste screen where available.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(16.dp))
+                clients.forEach { (label, pkgs, deepLink) ->
+                    val installed = remember(label) {
+                        pkgs.any { runCatching { ctx.packageManager.getPackageInfo(it, 0) }.isSuccess }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainer)
+                            .clickable(enabled = installed) {
+                                onCopy("TuneVault token", sheetToken)
+                                val deep = deepLink?.let { link ->
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(link)).setPackage(pkgs.first())
+                                        .takeIf { it.resolveActivity(ctx.packageManager) != null }
+                                }
+                                val intent = deep ?: pkgs.firstNotNullOfOrNull { ctx.packageManager.getLaunchIntentForPackage(it) }
+                                if (intent != null) ctx.startActivity(intent)
+                                showClients = false
+                            }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier.size(42.dp).clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(label.take(1), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                if (installed) pkgs.first() else "Not installed",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (installed) {
+                            Icon(Icons.Filled.Share, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+                Spacer(Modifier.height(20.dp))
+            }
+        }
     }
     if (showQr) {
         val token = CookieParser.buildTokenText(
@@ -1131,13 +1291,69 @@ private fun KeysScreen(
 }
 
 @Composable
-private fun HelpScreen(look: String, onLookChange: (String) -> Unit) {
+private fun SettingsScreen(
+    look: String,
+    onLookChange: (String) -> Unit,
+    themeMode: String,
+    onThemeModeChange: (String) -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var shizukuMsg by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
         Text("How TuneVault works", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(16.dp))
+        Text("Appearance", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(10.dp))
+        Text("Theme", style = MaterialTheme.typography.titleSmall)
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((value, label) in listOf("system" to "System", "light" to "Light", "dark" to "Dark")) {
+                FilterChip(
+                    selected = themeMode == value,
+                    onClick = { onThemeModeChange(value) },
+                    label = { Text(label) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Text("Clipboard auto-clear", style = MaterialTheme.typography.titleSmall)
+        Spacer(Modifier.height(8.dp))
+        var clearSecs by remember { mutableStateOf(clipboardClearSeconds(context)) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((secs, label) in listOf(30 to "30s", 60 to "60s", 120 to "2m", 0 to "Never")) {
+                FilterChip(
+                    selected = clearSecs == secs,
+                    onClick = {
+                        clearSecs = secs
+                        context.getSharedPreferences("ui_prefs", android.content.Context.MODE_PRIVATE)
+                            .edit().putInt("clip_clear_seconds", secs).apply()
+                    },
+                    label = { Text(label) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        var hapticsOn by remember {
+            mutableStateOf(context.getSharedPreferences("ui_prefs", android.content.Context.MODE_PRIVATE).getBoolean("haptics", true))
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Haptic feedback", style = MaterialTheme.typography.titleSmall)
+                Text("Vibrate on copy actions", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            androidx.compose.material3.Switch(
+                checked = hapticsOn,
+                onCheckedChange = {
+                    hapticsOn = it
+                    context.getSharedPreferences("ui_prefs", android.content.Context.MODE_PRIVATE)
+                        .edit().putBoolean("haptics", it).apply()
+                },
+            )
+        }
+        Spacer(Modifier.height(24.dp))
         Text("Look", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(4.dp))
         Text("Prism-style color personalities over Material You dynamic color.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
