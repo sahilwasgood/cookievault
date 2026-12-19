@@ -82,6 +82,11 @@ import com.tunevault.helper.ui.LoginWebViewScreen
 import com.tunevault.helper.ui.clearGoogleCookies
 import com.tunevault.helper.vault.CryptoVault
 import com.tunevault.helper.widget.AccountWidget
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.AssistChip
+import com.tunevault.helper.shizuku.ShizukuHelper
+import com.tunevault.helper.ui.Looks
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -124,9 +129,12 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val dark = androidx.compose.foundation.isSystemInDarkTheme()
-            val scheme = if (dark) dynamicDarkColorScheme(this) else dynamicLightColorScheme(this)
-            MaterialTheme(colorScheme = scheme) {
-                TuneVaultRoot()
+            var look by remember { mutableStateOf(Looks.load(this)) }
+            MaterialTheme(colorScheme = Looks.scheme(this, look, dark)) {
+                TuneVaultRoot(
+                    look = look,
+                    onLookChange = { look = it; Looks.save(this, it) },
+                )
             }
         }
     }
@@ -165,7 +173,7 @@ class LastFmCallbackActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TuneVaultRoot() {
+private fun TuneVaultRoot(look: String, onLookChange: (String) -> Unit) {
     val context = LocalContext.current
     val crypto = remember { CryptoVault(context.applicationContext) }
     var vaultState by remember { mutableStateOf(crypto.load()) }
@@ -265,6 +273,7 @@ private fun TuneVaultRoot() {
                     onSelect = { sheet = Sheet.Detail(it) },
                     onAdd = { sheet = Sheet.AddMethod },
                     onValidate = { validate(it) },
+                    onValidateAll = { vaultState.accounts.forEach { validate(it) } },
                 )
                 is Sheet.Detail -> AccountDetailScreen(
                     account = vaultState.accounts.firstOrNull { it.id == current.accountId },
@@ -308,7 +317,7 @@ private fun TuneVaultRoot() {
                     onSave = { keys -> save(vaultState.copy(scrobble = keys)) },
                     onCopy = { label, text -> copySecret(context, label, text) },
                 )
-                Sheet.Help -> HelpScreen()
+                Sheet.Help -> HelpScreen(look = look, onLookChange = onLookChange)
             }
         }
     }
@@ -330,6 +339,7 @@ private fun AccountsScreen(
     onSelect: (String) -> Unit,
     onAdd: () -> Unit,
     onValidate: (GoogleAccount) -> Unit,
+    onValidateAll: () -> Unit = {},
 ) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
@@ -366,11 +376,18 @@ private fun AccountsScreen(
             return@Column
         }
 
-        Text(
-            "Tap an account to copy its token, or use its home-screen widget.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Tap an account to copy its token, or use its home-screen widget.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onValidateAll) {
+                Icon(Icons.Filled.Refresh, contentDescription = null)
+                Spacer(Modifier.width(4.dp)); Text("Validate all")
+            }
+        }
         Spacer(Modifier.height(14.dp))
         vault.accounts.forEach { account ->
             val hue = hueFor(account.id)
@@ -471,6 +488,33 @@ private fun AccountDetailScreen(
             modifier = Modifier.fillMaxWidth().height(56.dp),
             shape = RoundedCornerShape(18.dp),
         ) { Text("Copy full token for Metrolist / Prism / BitChord") }
+        Spacer(Modifier.height(10.dp))
+        Text("Copy, then open:", style = MaterialTheme.typography.labelLarge)
+        Spacer(Modifier.height(6.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val ctx = LocalContext.current
+            val token = CookieParser.buildTokenText(
+                account.cookie, account.visitorData, account.dataSyncId, account.authUser,
+                account.name, account.email, account.handle,
+            )
+            for ((label, pkgs) in listOf(
+                "Metrolist" to listOf("com.metrolist.music"),
+                "Prism" to listOf("com.prism.music", "com.prism.music.dev"),
+                "BitChord" to listOf("com.music.bitchord"),
+                "LastWave" to listOf("com.lastwave.app"),
+            )) {
+                OutlinedButton(
+                    onClick = {
+                        onCopy("TuneVault token", token)
+                        val intent = pkgs.firstNotNullOfOrNull { ctx.packageManager.getLaunchIntentForPackage(it) }
+                        if (intent != null) ctx.startActivity(intent)
+                        else Toast.makeText(ctx, "$label is not installed", Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp),
+                ) { Text(label, style = MaterialTheme.typography.labelMedium) }
+            }
+        }
         Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedButton(onClick = { onCopy("Cookie header", account.cookie) }, modifier = Modifier.weight(1f)) {
@@ -564,8 +608,18 @@ private fun AddMethodScreen(onWeb: () -> Unit, onPaste: () -> Unit, onBack: () -
 
 @Composable
 private fun PasteAccountScreen(onBack: () -> Unit, onSave: (GoogleAccount) -> Unit) {
+    val context = LocalContext.current
     var text by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var handle by remember { mutableStateOf("") }
+    val fileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull()?.let { text = it }
+        }
+    }
     val parsed = remember(text) { if (text.isBlank()) null else CookieParser.parseToken(text) }
     val hasSid = parsed?.let { CookieParser.hasAuthCookie(it.cookie) } == true
 
@@ -586,14 +640,41 @@ private fun PasteAccountScreen(onBack: () -> Unit, onSave: (GoogleAccount) -> Un
             shape = RoundedCornerShape(18.dp),
         )
         Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(
+                onClick = {
+                    val clip = context.getSystemService(ClipboardManager::class.java)
+                    text = clip?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                },
+                modifier = Modifier.weight(1f),
+            ) { Text("Use clipboard") }
+            OutlinedButton(
+                onClick = { fileLauncher.launch(arrayOf("text/*", "application/json", "*/*")) },
+                modifier = Modifier.weight(1f),
+            ) { Text("Import file") }
+        }
+        Spacer(Modifier.height(12.dp))
         OutlinedTextField(
             value = name, onValueChange = { name = it },
-            label = { Text("Label (optional)") },
+            label = { Text("Label / account name (optional)") },
             placeholder = { Text("e.g. Main, Work, Alt") },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
             shape = RoundedCornerShape(16.dp),
         )
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(
+                value = email, onValueChange = { email = it },
+                label = { Text("Email (optional)") },
+                modifier = Modifier.weight(1f), singleLine = true, shape = RoundedCornerShape(16.dp),
+            )
+            OutlinedTextField(
+                value = handle, onValueChange = { handle = it },
+                label = { Text("@handle (optional)") },
+                modifier = Modifier.weight(1f), singleLine = true, shape = RoundedCornerShape(16.dp),
+            )
+        }
         Spacer(Modifier.height(12.dp))
         when {
             text.isBlank() -> Text("Paste something above to check it.", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -607,8 +688,8 @@ private fun PasteAccountScreen(onBack: () -> Unit, onSave: (GoogleAccount) -> Un
                 onSave(
                     GoogleAccount(
                         name = name.ifBlank { p.accountName.orEmpty() },
-                        email = p.accountEmail.orEmpty(),
-                        handle = p.accountChannelHandle.orEmpty(),
+                        email = email.ifBlank { p.accountEmail.orEmpty() },
+                        handle = handle.ifBlank { p.accountChannelHandle.orEmpty() },
                         cookie = p.cookie,
                         visitorData = p.visitorData.orEmpty(),
                         dataSyncId = p.dataSyncId.orEmpty(),
@@ -736,10 +817,78 @@ private fun KeysScreen(
 }
 
 @Composable
-private fun HelpScreen() {
+private fun HelpScreen(look: String, onLookChange: (String) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var shizukuMsg by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
         Text("How TuneVault works", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(16.dp))
+        Text("Look", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        Text("Prism-style color personalities over Material You dynamic color.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Looks.names.take(4).forEach { name ->
+                AssistChip(
+                    onClick = { onLookChange(name) },
+                    label = { Text(name) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Looks.names.drop(4).forEach { name ->
+                AssistChip(
+                    onClick = { onLookChange(name) },
+                    label = { Text(if (name == look) "\u2713 $name" else name) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        if (look in Looks.names.take(4)) {
+            Text("Current: $look", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.height(20.dp))
+        Text("Shizuku (optional)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "TuneVault works without Shizuku. With it, TuneVault can whitelist itself from battery optimization so 6-hour keep-alive checks run on time even on aggressive OEMs. Shizuku cannot read other apps' cookies, and TuneVault never tries.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FilledTonalButton(
+                onClick = {
+                    when {
+                        !ShizukuHelper.isInstalled(context) -> shizukuMsg = "Shizuku is not installed."
+                        !ShizukuHelper.isRunning() -> shizukuMsg = "Shizuku is installed but not running — open it and start the service."
+                        ShizukuHelper.hasPermission() -> shizukuMsg = "Permission already granted."
+                        else -> { ShizukuHelper.requestPermission(); shizukuMsg = "Permission requested — approve the Shizuku dialog." }
+                    }
+                },
+                modifier = Modifier.weight(1f),
+            ) { Text("Request permission") }
+            OutlinedButton(
+                onClick = {
+                    scope.launch(Dispatchers.IO) {
+                        val result = if (ShizukuHelper.hasPermission()) {
+                            ShizukuHelper.boostReliability(context)
+                            "Boosted. Whitelisted: ${ShizukuHelper.batteryWhitelisted(context)}"
+                        } else "Needs Shizuku permission first."
+                        withContext(Dispatchers.Main) { shizukuMsg = result }
+                    }
+                },
+                modifier = Modifier.weight(1f),
+            ) { Text("Boost reliability") }
+        }
+        if (shizukuMsg.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Text(shizukuMsg, style = MaterialTheme.typography.bodySmall)
+        }
+        Spacer(Modifier.height(20.dp))
         HelpSection("One sign-in, many accounts", "Sign in once per Google account inside TuneVault's browser. Each login is stored independently and encrypted on this device. Your home-screen widget is bound to one account and copies that account's token on tap.")
         HelpSection("Pasting from desktop", "In Chrome/Firefox on music.youtube.com, open DevTools → Network, reload, click a request to youtubei/v1, and copy its Cookie header — or use a cookie-editor export (JSON) or cookies.txt. TuneVault accepts all three, plus Metrolist's ***INNERTUBE COOKIE*** token format.")
         HelpSection("Will my login last forever?", "Honestly: no credential lasts forever. Google rotates session cookies and there is no refresh API. TuneVault re-checks every account every 6 hours, warns you before (not after) it matters, and re-sign-in takes under a minute. __Secure-3PAPISID cookies tend to survive longest.")
