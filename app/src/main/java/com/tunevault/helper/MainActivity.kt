@@ -50,6 +50,9 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -144,6 +147,9 @@ fun copySecret(context: Context, label: String, text: String) {
         }
     }
     clipboard.setPrimaryClip(clip)
+    if (context.getSharedPreferences("ui_prefs", Context.MODE_PRIVATE).getBoolean("island_overlay", false)) {
+        com.tunevault.helper.ui.IslandOverlay.show(context, label)
+    }
     val clearSecs = clipboardClearSeconds(context)
     Toast.makeText(
         context,
@@ -317,22 +323,78 @@ class LastFmCallbackActivity : ComponentActivity() {
     }
 }
 
+/**
+ * Echo Music's navigation bar: stock Material3 NavigationBar with
+ * active/inactive icon tinting, optional slim (icon-only) mode, and a
+ * pure-black container in dark theme. Selected indicator uses
+ * secondaryContainer like Metrolist's expressive rail.
+ */
+@Composable
+private fun EchoNavBar(
+    current: Sheet,
+    onSelect: (Sheet) -> Unit,
+    slim: Boolean,
+    pureBlack: Boolean,
+) {
+    val dark = androidx.compose.foundation.isSystemInDarkTheme()
+    val container = if (pureBlack && dark) Color.Black else MaterialTheme.colorScheme.surfaceContainer
+    androidx.compose.material3.NavigationBar(containerColor = container) {
+        data class Tab(val sheet: Sheet, val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
+        val tabs = listOf(
+            Tab(Sheet.Accounts, "Accounts", Icons.Filled.AccountCircle),
+            Tab(Sheet.Keys, "Keys", Icons.Filled.Lock),
+            Tab(Sheet.Settings, "Settings", Icons.Filled.Settings),
+        )
+        tabs.forEach { tab ->
+            NavigationBarItem(
+                selected = current == tab.sheet,
+                onClick = { onSelect(tab.sheet) },
+                icon = { Icon(tab.icon, contentDescription = tab.label) },
+                label = if (slim) null else {
+                    { Text(tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                },
+                colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
+                    selectedIconColor = MaterialTheme.colorScheme.onSurface,
+                    indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
+                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FloatingNavBar(current: Sheet, onSelect: (Sheet) -> Unit) {
+private fun FloatingNavBar(
+    current: Sheet,
+    onSelect: (Sheet) -> Unit,
+    pureBlack: Boolean,
+) {
+    // Echo Music's default FloatingNavigationToolbar: a centered percent-50
+    // pill, hairline border, only the selected tab shows its label, and the
+    // indicator slides on a spring. Sits above the system navigation bar.
+    val dark = androidx.compose.foundation.isSystemInDarkTheme()
+    val container = if (pureBlack && dark) Color.Black else MaterialTheme.colorScheme.surfaceContainerHigh
     Box(
-        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
         contentAlignment = Alignment.BottomCenter,
     ) {
         Surface(
-            shape = RoundedCornerShape(32.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = CircleShape,
+            color = container,
             shadowElevation = 10.dp,
             tonalElevation = 4.dp,
+            border = androidx.compose.foundation.BorderStroke(
+                1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
+            ),
+            modifier = Modifier.widthIn(max = 480.dp),
         ) {
             Row(
-                Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 data class Tab(val sheet: Sheet, val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
                 val tabs = listOf(
@@ -343,33 +405,59 @@ private fun FloatingNavBar(current: Sheet, onSelect: (Sheet) -> Unit) {
                 tabs.forEach { tab ->
                     val selected = current == tab.sheet
                     val bg by animateColorAsState(
-                        if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                        label = "navBg",
+                        if (selected) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f) else Color.Transparent,
+                        animationSpec = androidx.compose.animation.core.spring(
+                            dampingRatio = 0.72f, stiffness = 320f,
+                        ),
+                        label = "navPill",
                     )
-                    val scale by animateFloatAsState(if (selected) 1.12f else 1f, label = "navScale")
-                    Column(
-                        Modifier.width(86.dp).clip(RoundedCornerShape(24.dp)).clickable { onSelect(tab.sheet) }
-                            .padding(vertical = 6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                    val scale by animateFloatAsState(
+                        if (selected) 1.12f else 1f,
+                        animationSpec = androidx.compose.animation.core.spring(
+                            dampingRatio = 0.72f, stiffness = 320f,
+                        ),
+                        label = "navScale",
+                    )
+                    val hPad by androidx.compose.animation.core.animateDpAsState(
+                        if (selected) 16.dp else 12.dp,
+                        animationSpec = androidx.compose.animation.core.spring(
+                            dampingRatio = 0.72f, stiffness = 320f,
+                        ),
+                        label = "navPad",
+                    )
+                    Row(
+                        Modifier.clip(CircleShape).background(bg)
+                            .clickable { onSelect(tab.sheet) }
+                            .padding(horizontal = hPad, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(
-                            Modifier.clip(RoundedCornerShape(20.dp)).background(bg)
-                                .graphicsLayer { scaleX = scale; scaleY = scale }
-                                .padding(horizontal = 16.dp, vertical = 4.dp),
-                            contentAlignment = Alignment.Center,
+                        Icon(
+                            tab.icon,
+                            contentDescription = tab.label,
+                            tint = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale },
+                        )
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = selected,
+                            enter = androidx.compose.animation.expandHorizontally(
+                                animationSpec = androidx.compose.animation.core.spring(
+                                    dampingRatio = 0.72f, stiffness = 320f,
+                                ),
+                            ) + androidx.compose.animation.fadeIn(
+                                animationSpec = androidx.compose.animation.core.tween(180),
+                            ),
+                            exit = androidx.compose.animation.shrinkHorizontally(
+                                animationSpec = androidx.compose.animation.core.tween(120),
+                            ) + androidx.compose.animation.fadeOut(
+                                animationSpec = androidx.compose.animation.core.tween(120),
+                            ),
                         ) {
-                            Icon(
-                                tab.icon, contentDescription = tab.label,
-                                tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            Text(
+                                tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.padding(start = 8.dp),
                             )
                         }
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 0.5.sp),
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                     }
                 }
             }
@@ -387,6 +475,14 @@ private fun TuneVaultRoot(
     val crypto = remember { CryptoVault(context.applicationContext) }
     var vaultState by remember { mutableStateOf(crypto.load()) }
     var sheet by remember { mutableStateOf<Sheet>(Sheet.Accounts) }
+    var islandText by remember { mutableStateOf<String?>(null) }
+    fun showIsland(message: String) { islandText = message }
+    androidx.compose.runtime.LaunchedEffect(islandText) {
+        if (islandText != null) {
+            delay(2600)
+            islandText = null
+        }
+    }
     val scope = rememberCoroutineScope()
 
     fun save(vault: Vault) {
@@ -440,6 +536,13 @@ private fun TuneVaultRoot(
             )
             withContext(Dispatchers.Main) {
                 if (vaultState.accounts.any { it.id == updated.id }) upsert(updated)
+                showIsland(
+                    when (result.state) {
+                        AccountValidator.State.VALID -> "Valid \u2014 ${updated.displayName}"
+                        AccountValidator.State.EXPIRED -> "Expired \u2014 tap the card to re-sign-in"
+                        AccountValidator.State.UNKNOWN -> "Couldn't verify (network) \u2014 status unchanged"
+                    },
+                )
             }
         }
     }
@@ -460,6 +563,7 @@ private fun TuneVaultRoot(
         clearGoogleCookies()
         upsert(account)
         validate(account)
+        showIsland("Signed in \u2014 validating\u2026")
         sheet = Sheet.Accounts
     }
 
@@ -492,10 +596,20 @@ private fun TuneVaultRoot(
         },
         bottomBar = {
             if (sheet is Sheet.Accounts || sheet is Sheet.Keys || sheet is Sheet.Settings) {
-                FloatingNavBar(
-                    current = sheet,
-                    onSelect = { sheet = it },
-                )
+                if (appearance.navStyle == "Docked") {
+                    EchoNavBar(
+                        current = sheet,
+                        onSelect = { sheet = it },
+                        slim = appearance.navSlim,
+                        pureBlack = appearance.pureBlack,
+                    )
+                } else {
+                    FloatingNavBar(
+                        current = sheet,
+                        onSelect = { sheet = it },
+                        pureBlack = appearance.pureBlack,
+                    )
+                }
             }
         },
     ) { padding ->
@@ -522,6 +636,7 @@ private fun TuneVaultRoot(
                     onValidate = { validate(it) },
                     onValidateAll = { vaultState.accounts.forEach { validate(it) } },
                     onQuickCopy = { acc ->
+                        showIsland("Token copied")
                         copySecret(
                             context,
                             "TuneVault token",
@@ -532,7 +647,7 @@ private fun TuneVaultRoot(
                 is Sheet.Detail -> AccountDetailScreen(
                     account = vaultState.accounts.firstOrNull { it.id == currentSheet.accountId },
                     onBack = { sheet = Sheet.Accounts },
-                    onCopy = { label, text -> copySecret(context, label, text) },
+                    onCopy = { label, text -> copySecret(context, label, text); showIsland("Copied $label") },
                     onValidate = { validate(it) },
                     onRefresh = { sheet = Sheet.RefreshWeb(it) },
                     onDelete = { acc ->
@@ -580,6 +695,40 @@ private fun TuneVaultRoot(
                     onAppearanceChange = onAppearanceChange,
                 )
             }
+            }
+            // Dynamic-island-style status pill (in-app; the over-other-apps
+            // variant lives in IslandOverlay and is toggled in Settings).
+            androidx.compose.animation.AnimatedVisibility(
+                visible = islandText != null,
+                enter = androidx.compose.animation.scaleIn(
+                    animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.72f, stiffness = 320f),
+                ) + androidx.compose.animation.fadeIn(),
+                exit = androidx.compose.animation.scaleOut(
+                    animationSpec = androidx.compose.animation.core.tween(160),
+                ) + androidx.compose.animation.fadeOut(
+                    animationSpec = androidx.compose.animation.core.tween(160),
+                ),
+                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 10.dp),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.inverseSurface,
+                    shadowElevation = 8.dp,
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.inverseOnSurface, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            islandText.orEmpty(),
+                            color = MaterialTheme.colorScheme.inverseOnSurface,
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
         }
     }
@@ -1578,6 +1727,50 @@ private fun SettingsScreen(
                     modifier = Modifier.weight(1f),
                 )
             }
+        }
+        Spacer(Modifier.height(16.dp))
+        Text("Navigation bar", style = MaterialTheme.typography.titleSmall)
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((value, label) in listOf("Floating" to "Echo pill", "Docked" to "Docked bar")) {
+                FilterChip(
+                    selected = appearance.navStyle == value,
+                    onClick = { onAppearanceChange(appearance.copy(navStyle = value)) },
+                    label = { Text(label, maxLines = 1) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Slim bar (icons only)", style = MaterialTheme.typography.titleSmall)
+                Text("Docked bar only", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            androidx.compose.material3.Switch(
+                checked = appearance.navSlim,
+                onCheckedChange = { onAppearanceChange(appearance.copy(navSlim = it)) },
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Island over other apps", style = MaterialTheme.typography.titleSmall)
+                Text("Floating pill on copy/validate, Origin-Island style. Needs overlay permission.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            androidx.compose.material3.Switch(
+                checked = appearance.islandOverlay,
+                onCheckedChange = { enabled ->
+                    onAppearanceChange(appearance.copy(islandOverlay = enabled))
+                    if (enabled && !com.tunevault.helper.ui.IslandOverlay.canDraw(context)) {
+                        runCatching {
+                            context.startActivity(
+                                Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")),
+                            )
+                        }
+                    }
+                },
+            )
         }
         Spacer(Modifier.height(14.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

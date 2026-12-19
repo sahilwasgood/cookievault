@@ -1,18 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Beamed eighth notes: bold geometry that survives OEM squircle masks.
-     Heads are circles centred (38,74) and (70,68), r=9; stems are 4dp bars;
-     the beam is a slanted quad. Everything sits inside the 66dp safe zone. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#FFFFFF"
-        android:pathData="M45,28 L80,21 L80,33 L45,40 Z" />
-    <path android:fillColor="#FFFFFF"
-        android:pathData="M45,28 L49,28 L49,74 L45,74 Z" />
-    <path android:fillColor="#FFFFFF"
-        android:pathData="M76,22 L80,22 L80,68 L76,68 Z" />
-    <path android:fillColor="#FFFFFF"
-        android:pathData="M38,65 m-9,0 a9,9 0 1,0 18,0 a9,9 0 1,0 -18,0 Z" />
-    <path android:fillColor="#FFFFFF"
-        android:pathData="M70,59 m-9,0 a9,9 0 1,0 18,0 a9,9 0 1,0 -18,0 Z" />
+    <path android:fillColor="@android:color/transparent" android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="7" android:pathData="M54,24 m-30,0 a30,30 0 1,0 60,0 a30,30 0 1,0 -60,0 Z" />
+    <path android:fillColor="@android:color/transparent" android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="4.5" android:pathData="M54,35 m-19,0 a19,19 0 1,0 38,0 a19,19 0 1,0 -38,0 Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M60,32 L79,27 L79,38 L60,43 Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M60,32 L64,32 L64,66 L60,66 Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M54,58 m-8,0 a8,8 0 1,0 16,0 a8,8 0 1,0 -16,0 Z" />
 </vector>

@@ -47,6 +47,12 @@ that copies its token on tap.
   Muzza, Flow or SimpMusic.
 - **Copy & open** — copies the token and launches Metrolist / Prism / BitChord / LastWave.
 - **Looks** — Prism-style theme presets (Aurora, Ocean, Sakura, Forest, Amber, Mono) over Material You.
+- **Full Appearance Studio** — font family (System/Manrope/Outfit), font size, density,
+  corner scale, pure-black AMOLED, accent swatches, card styles, app-icon variants,
+  saved looks + shareable look codes, live preview.
+- **Echo-style navigation** — floating pill bar (or docked slim bar) that respects
+  gesture/3-button system bars; Dynamic-Island-style status pill in-app and,
+  optionally, floating over other apps.
 - **Shizuku (optional)** — one-tap battery-whitelist reliability boost for 6-hour keep-alive checks.
 - **Keep-alive checks** — signed validation every 6 hours; you get a notification
   only when a login actually expires. (Google rotates cookies with no renewal
