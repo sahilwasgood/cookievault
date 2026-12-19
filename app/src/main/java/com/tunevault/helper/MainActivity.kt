@@ -508,16 +508,23 @@ private fun AccountDetailScreen(
                 account.cookie, account.visitorData, account.dataSyncId, account.authUser,
                 account.name, account.email, account.handle,
             )
-            for ((label, pkgs) in listOf(
-                "Metrolist" to listOf("com.metrolist.music"),
-                "Prism" to listOf("com.prism.music", "com.prism.music.dev"),
-                "BitChord" to listOf("com.music.bitchord"),
-                "LastWave" to listOf("com.lastwave.app"),
+            for ((label, pkgs, deepLink) in listOf(
+                Triple("Metrolist", listOf("com.metrolist.music"), "metrolist://token-login"),
+                Triple("Prism", listOf("com.prism.music", "com.prism.music.dev"), null),
+                Triple("BitChord", listOf("com.music.bitchord"), null),
+                Triple("LastWave", listOf("com.lastwave.app"), null),
             )) {
                 OutlinedButton(
                     onClick = {
                         onCopy("TuneVault token", token)
-                        val intent = pkgs.firstNotNullOfOrNull { ctx.packageManager.getLaunchIntentForPackage(it) }
+                        // Metrolist exposes its token-login screen as a deep link:
+                        // land the user right on the paste field.
+                        val deep = deepLink?.let { link ->
+                            Intent(Intent.ACTION_VIEW, Uri.parse(link)).setPackage(pkgs.first())
+                                .takeIf { it.resolveActivity(ctx.packageManager) != null }
+                        }
+                        val intent = deep
+                            ?: pkgs.firstNotNullOfOrNull { ctx.packageManager.getLaunchIntentForPackage(it) }
                         if (intent != null) ctx.startActivity(intent)
                         else Toast.makeText(ctx, "$label is not installed", Toast.LENGTH_SHORT).show()
                     },
