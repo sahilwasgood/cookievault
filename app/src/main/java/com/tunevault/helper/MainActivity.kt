@@ -199,12 +199,18 @@ private fun TuneVaultRoot(look: String, onLookChange: (String) -> Unit) {
 
     fun validate(account: GoogleAccount) {
         scope.launch(Dispatchers.IO) {
-            val result = AccountValidator.validate(account)
-            val visitor = if (account.visitorData.isBlank()) AccountValidator.fetchFreshVisitorData() ?: "" else account.visitorData
-            val updated = account.copy(
-                status = if (result.valid) AccountStatus.VALID else AccountStatus.EXPIRED,
+            // Fetch visitorData first so the signed call carries it.
+            val withVisitor = if (account.visitorData.isBlank()) {
+                account.copy(visitorData = AccountValidator.fetchFreshVisitorData().orEmpty())
+            } else account
+            val result = AccountValidator.validate(withVisitor)
+            val updated = withVisitor.copy(
+                status = when (result.state) {
+                    AccountValidator.State.VALID -> AccountStatus.VALID
+                    AccountValidator.State.EXPIRED -> AccountStatus.EXPIRED
+                    AccountValidator.State.UNKNOWN -> account.status
+                },
                 lastValidatedAt = System.currentTimeMillis(),
-                visitorData = visitor,
                 name = result.name.ifBlank { account.name },
                 email = result.email.ifBlank { account.email },
                 handle = result.handle.ifBlank { account.handle },
