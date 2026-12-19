@@ -39,7 +39,10 @@ that copies its token on tap.
   (HttpOnly included) and `ytcfg` identity, or paste a token / Cookie header /
   browser JSON export / cookies.txt.
 - **One-click copies** — full token, cookie header, SAPISID, visitorData,
-  dataSyncId. Clipboard auto-clears after 60 seconds.
+  dataSyncId, QR-code export. Clipboard auto-clears after 60 seconds.
+- **Copy & open** — copies the token and launches Metrolist / Prism / BitChord / LastWave.
+- **Looks** — Prism-style theme presets (Aurora, Ocean, Sakura, Forest, Amber, Mono) over Material You.
+- **Shizuku (optional)** — one-tap battery-whitelist reliability boost for 6-hour keep-alive checks.
 - **Keep-alive checks** — signed validation every 6 hours; you get a notification
   only when a login actually expires. (Google rotates cookies with no renewal
   API — anyone promising immortality is guessing. Re-sign-in is one tap.)

@@ -37,6 +37,20 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".SpotifyCallbackActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:noHistory="true"
+            android:excludeFromRecents="true">
+            <intent-filter android:label="Spotify sign-in">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="tunevault" android:host="spotify" />
+            </intent-filter>
+        </activity>
+
         <!-- Per-account home-screen widget configuration. -->
         <activity
             android:name=".widget.WidgetConfigActivity"

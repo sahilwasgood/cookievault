@@ -55,12 +55,21 @@ data class ScrobbleKeys(
     var lastFmSession: String = "",
     var listenBrainzToken: String = "",
     var listenBrainzUsername: String = "",
+    var spotifyClientId: String = "",
+    var spotifyAccessToken: String = "",
+    var spotifyRefreshToken: String = "",
+    var spotifyUser: String = "",
+    var spotifyExpiresAt: Long = 0L,
+    var discordToken: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("lastFmUsername", lastFmUsername); put("lastFmApiKey", lastFmApiKey)
         put("lastFmSecret", lastFmSecret); put("lastFmSession", lastFmSession)
         put("listenBrainzToken", listenBrainzToken)
         put("listenBrainzUsername", listenBrainzUsername)
+        put("spotifyClientId", spotifyClientId); put("spotifyAccessToken", spotifyAccessToken)
+        put("spotifyRefreshToken", spotifyRefreshToken); put("spotifyUser", spotifyUser)
+        put("spotifyExpiresAt", spotifyExpiresAt); put("discordToken", discordToken)
     }
 
     companion object {
@@ -73,6 +82,12 @@ data class ScrobbleKeys(
                 lastFmSession = o.optString("lastFmSession"),
                 listenBrainzToken = o.optString("listenBrainzToken"),
                 listenBrainzUsername = o.optString("listenBrainzUsername"),
+                spotifyClientId = o.optString("spotifyClientId"),
+                spotifyAccessToken = o.optString("spotifyAccessToken"),
+                spotifyRefreshToken = o.optString("spotifyRefreshToken"),
+                spotifyUser = o.optString("spotifyUser"),
+                spotifyExpiresAt = o.optLong("spotifyExpiresAt", 0L),
+                discordToken = o.optString("discordToken"),
             )
         }
     }

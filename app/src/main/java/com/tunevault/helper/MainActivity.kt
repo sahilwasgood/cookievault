@@ -77,6 +77,10 @@ import com.tunevault.helper.model.ScrobbleKeys
 import com.tunevault.helper.model.Vault
 import com.tunevault.helper.net.AccountValidator
 import com.tunevault.helper.net.Scrobblers
+import com.tunevault.helper.net.SpotifyAuth
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import com.tunevault.helper.ui.CapturedSession
 import com.tunevault.helper.ui.LoginWebViewScreen
 import com.tunevault.helper.ui.clearGoogleCookies
@@ -457,6 +461,7 @@ private fun AccountDetailScreen(
         return
     }
     var confirmDelete by remember { mutableStateOf(false) }
+    var showQr by remember { mutableStateOf(false) }
     val hue = hueFor(account.id)
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
@@ -543,6 +548,9 @@ private fun AccountDetailScreen(
             FilledTonalButton(onClick = { onRefresh(account.id) }, modifier = Modifier.weight(1f)) {
                 Text("Re-sign-in")
             }
+            FilledTonalButton(onClick = { showQr = true }, modifier = Modifier.weight(1f)) {
+                Text("Show QR")
+            }
         }
         Spacer(Modifier.height(16.dp))
         Text(
@@ -563,6 +571,39 @@ private fun AccountDetailScreen(
             Spacer(Modifier.width(6.dp)); Text("Remove account")
         }
         Spacer(Modifier.height(24.dp))
+    }
+    if (showQr) {
+        val token = CookieParser.buildTokenText(
+            account.cookie, account.visitorData, account.dataSyncId, account.authUser,
+            account.name, account.email, account.handle,
+        )
+        val bitmap = remember(token) {
+            runCatching {
+                val matrix = com.google.zxing.qrcode.QRCodeWriter()
+                    .encode(token, com.google.zxing.BarcodeFormat.QR_CODE, 640, 640)
+                val bmp = android.graphics.Bitmap.createBitmap(640, 640, android.graphics.Bitmap.Config.ARGB_8888)
+                for (x in 0 until 640) for (y in 0 until 640) {
+                    bmp.setPixel(x, y, if (matrix[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+                }
+                bmp
+            }.getOrNull()
+        }
+        AlertDialog(
+            onDismissRequest = { showQr = false },
+            title = { Text("Token QR code") },
+            text = {
+                Column {
+                    Text("Scan with another phone running TuneVault \u2192 Accounts \u2192 Add \u2192 Paste (or any QR scanner), then paste the text.")
+                    Spacer(Modifier.height(14.dp))
+                    if (bitmap != null) {
+                        Image(bitmap.asImageBitmap(), contentDescription = "Token QR code", modifier = Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth)
+                    } else {
+                        Text("Token is too long for one QR code — use Copy instead.")
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showQr = false }) { Text("Done") } },
+        )
     }
     if (confirmDelete) {
         AlertDialog(
@@ -719,6 +760,9 @@ private fun KeysScreen(
     var lbToken by remember(keys.listenBrainzToken) { mutableStateOf(keys.listenBrainzToken) }
     var lbMsg by remember { mutableStateOf("") }
     var lfmMsg by remember { mutableStateOf("") }
+    var spotifyClientId by remember(keys.spotifyClientId) { mutableStateOf(keys.spotifyClientId) }
+    var spotifyMsg by remember { mutableStateOf("") }
+    var discordToken by remember(keys.discordToken) { mutableStateOf(keys.discordToken) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
         Text("API keys", style = MaterialTheme.typography.headlineSmall)
@@ -811,6 +855,82 @@ private fun KeysScreen(
                 onClick = { if (lbToken.isNotBlank()) onCopy("ListenBrainz token", lbToken) },
                 modifier = Modifier.weight(1f),
             ) { Text("Copy") }
+        }
+
+        Spacer(Modifier.height(32.dp))
+        Text("Spotify", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "Bring your own Spotify developer app (dashboard.spotify.com). TuneVault uses PKCE — no client secret on the phone. Redirect URI to register: tunevault://spotify",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(14.dp))
+        OutlinedTextField(spotifyClientId, { spotifyClientId = it }, label = { Text("Spotify client ID") }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp))
+        if (spotifyMsg.isNotBlank()) { Spacer(Modifier.height(8.dp)); Text(spotifyMsg, style = MaterialTheme.typography.bodySmall) }
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(
+                onClick = {
+                    if (spotifyClientId.isBlank()) { spotifyMsg = "Paste your client ID first." }
+                    else {
+                        val verifier = SpotifyAuth.newVerifier()
+                        context.getSharedPreferences("spotify_pkce", Context.MODE_PRIVATE).edit()
+                            .putString("verifier", verifier).putString("client_id", spotifyClientId).apply()
+                        onSave(keys.copy(spotifyClientId = spotifyClientId))
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SpotifyAuth.authorizeUrl(spotifyClientId, verifier))))
+                    }
+                },
+                modifier = Modifier.weight(1f),
+            ) { Text("Authorize") }
+            OutlinedButton(
+                onClick = {
+                    scope.launch(Dispatchers.IO) {
+                        val current = keys
+                        val tokens = when {
+                            current.spotifyExpiresAt > System.currentTimeMillis() + 60_000 && current.spotifyAccessToken.isNotBlank() ->
+                                null
+                            current.spotifyRefreshToken.isNotBlank() ->
+                                SpotifyAuth.refresh(current.spotifyClientId.ifBlank { spotifyClientId }, current.spotifyRefreshToken)
+                            else -> null
+                        }
+                        if (tokens != null) {
+                            val me = runCatching { SpotifyAuth.me(tokens.accessToken) }.getOrNull().orEmpty()
+                            withContext(Dispatchers.Main) {
+                                onSave(current.copy(spotifyAccessToken = tokens.accessToken, spotifyRefreshToken = tokens.refreshToken.ifBlank { current.spotifyRefreshToken }, spotifyExpiresAt = tokens.expiresAt, spotifyUser = me))
+                                spotifyMsg = "Refreshed${me.let { if (it.isNotBlank()) " for $it" else "" }}"
+                            }
+                        } else {
+                            val me = if (current.spotifyAccessToken.isNotBlank()) runCatching { SpotifyAuth.me(current.spotifyAccessToken) }.getOrNull() else null
+                            withContext(Dispatchers.Main) {
+                                spotifyMsg = if (me != null) "Connected as $me" else "No valid token — authorize first."
+                            }
+                        }
+                    }
+                },
+                modifier = Modifier.weight(1f),
+            ) { Text("Validate / refresh") }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(onClick = { if (keys.spotifyAccessToken.isNotBlank()) onCopy("Spotify access token", keys.spotifyAccessToken) }, modifier = Modifier.weight(1f)) { Text("Copy access token") }
+            OutlinedButton(onClick = { if (keys.spotifyRefreshToken.isNotBlank()) onCopy("Spotify refresh token", keys.spotifyRefreshToken) }, modifier = Modifier.weight(1f)) { Text("Copy refresh token") }
+        }
+
+        Spacer(Modifier.height(32.dp))
+        Text("Discord (optional)", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "Some clients (SimpMusic FOSS) use a pasted Discord user token for Rich Presence. Treat it like a password — anyone holding it is you.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(14.dp))
+        OutlinedTextField(discordToken, { discordToken = it }, label = { Text("Discord user token") }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp))
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FilledTonalButton(onClick = { onSave(keys.copy(discordToken = discordToken)) }, modifier = Modifier.weight(1f)) { Text("Save") }
+            OutlinedButton(onClick = { if (discordToken.isNotBlank()) onCopy("Discord token", discordToken) }, modifier = Modifier.weight(1f)) { Text("Copy") }
         }
         Spacer(Modifier.height(32.dp))
     }
