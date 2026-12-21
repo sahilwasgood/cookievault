@@ -2020,7 +2020,7 @@ private fun AppearanceSettingsPage(
         Text("App icon", style = MaterialTheme.typography.titleSmall)
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (value in listOf("Violet", "Mono", "Sunset")) {
+            for (value in listOf("Sunset", "Violet", "Mono")) {
                 FilterChip(
                     selected = appearance.iconVariant == value,
                     onClick = { onAppearanceChange(appearance.copy(iconVariant = value)) },

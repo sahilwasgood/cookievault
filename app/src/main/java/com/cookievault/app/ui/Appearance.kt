@@ -20,7 +20,7 @@ data class AppearanceState(
     val pureBlack: Boolean = false,
     val cardStyle: String = "Gradient", // Flat | Gradient | Glass
     val accentHex: String = "", // "" = follow look, else RRGGBB
-    val iconVariant: String = "Violet", // Violet | Mono | Sunset
+    val iconVariant: String = "Sunset", // Sunset (orange, default) | Violet | Mono
     val reduceMotion: Boolean = false,
     val navStyle: String = "Floating", // Floating | Docked
     val navSlim: Boolean = false,
@@ -90,7 +90,7 @@ data class AppearanceState(
                 pureBlack = p.getBoolean("pure_black", false),
                 cardStyle = p.getString("card_style", "Gradient") ?: "Gradient",
                 accentHex = p.getString("accent_hex", "") ?: "",
-                iconVariant = p.getString("icon_variant", "Violet") ?: "Violet",
+                iconVariant = p.getString("icon_variant", "Sunset") ?: "Violet",
                 reduceMotion = p.getBoolean("reduce_motion", false),
                 navStyle = p.getString("nav_style", "Floating") ?: "Floating",
                 navSlim = p.getBoolean("nav_slim", false),
@@ -126,14 +126,14 @@ data class AppearanceState(
 /** Runtime app-icon switching via activity aliases (Prism/Metrolist do the same). */
 object IconSwitcher {
     private val aliases = mapOf(
-        "Violet" to "com.cookievault.app.MainActivity",
+        "Sunset" to "com.cookievault.app.MainActivity",
+        "Violet" to "com.cookievault.app.MainActivityIconSunset",
         "Mono" to "com.cookievault.app.MainActivityIconMono",
-        "Sunset" to "com.cookievault.app.MainActivityIconSunset",
     )
 
     fun apply(context: Context, variant: String) {
         val pm = context.packageManager
-        val target = aliases[variant] ?: aliases.getValue("Violet")
+        val target = aliases[variant] ?: aliases.getValue("Sunset")
         // Enable the new entry point first so the app is never icon-less.
         pm.setComponentEnabledSetting(
             ComponentName(context, target),
