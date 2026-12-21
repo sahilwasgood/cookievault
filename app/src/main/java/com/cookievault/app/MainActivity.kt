@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material3.Surface
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -103,7 +104,6 @@ import com.cookievault.app.net.AccountValidator
 import com.cookievault.app.net.Scrobblers
 import com.cookievault.app.net.SpotifyAuth
 import androidx.compose.foundation.Image
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import com.cookievault.app.ui.CapturedSession
@@ -195,6 +195,9 @@ sealed interface Sheet {
     data object Accounts : Sheet
     data object Keys : Sheet
     data object Settings : Sheet
+    data object SettingsAppearance : Sheet
+    data object SettingsBehaviour : Sheet
+    data object SettingsSharing : Sheet
     data class Detail(val accountId: String) : Sheet
     data object AddMethod : Sheet
     data object AddWeb : Sheet
@@ -277,18 +280,28 @@ class MainActivity : ComponentActivity() {
                 AppearanceState.save(this, new)
                 if (iconChanged) IconSwitcher.apply(this, new.iconVariant)
             }
-            val dark = when (appearance.themeMode) {
-                "light" -> false
-                "dark" -> true
-                else -> systemDark
+            // Day/night auto theme (Prism-style): light 07:00-19:00, dark otherwise;
+            // recomputed minutely so it flips over while the app sits open.
+            var minuteTick by remember { mutableStateOf(0) }
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                while (true) { kotlinx.coroutines.delay(60_000); minuteTick++ }
             }
+            val hourOfDay = remember(minuteTick) {
+                java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+            }
+            val dark = if (appearance.dayNight) hourOfDay < 7 || hourOfDay >= 19
+                else when (appearance.themeMode) {
+                    "light" -> false
+                    "dark" -> true
+                    else -> systemDark
+                }
             val shapes = remember(appearance.cornerFactor) { scaledShapes(appearance.cornerFactor) }
             val density = LocalDensity.current
             CompositionLocalProvider(
                 LocalDensity provides Density(density.density * appearance.densityFactor, appearance.fontScale),
             ) {
                 MaterialTheme(
-                    colorScheme = Looks.scheme(this, appearance.look, dark, appearance.accentHex, appearance.pureBlack),
+                    colorScheme = Looks.scheme(this, appearance.look, dark, appearance.accentHex, appearance.pureBlack, appearance.dynamicColor),
                     typography = Typography().withManrope(resolveFontFamily(appearance.fontFamily)),
                     shapes = shapes,
                 ) {
@@ -600,6 +613,7 @@ private fun CookieVaultRoot(
     ) {
         sheet = when (sheet) {
             Sheet.AddPaste -> Sheet.AddMethod
+            Sheet.SettingsAppearance, Sheet.SettingsBehaviour, Sheet.SettingsSharing -> Sheet.Settings
             else -> Sheet.Accounts
         }
     }
@@ -726,8 +740,25 @@ private fun CookieVaultRoot(
                 Sheet.Settings -> SettingsScreen(
                     previewAccount = vaultState.accounts.firstOrNull(),
                     detectedClient = detectedClient,
+                    keysSummary = listOf(vaultState.scrobble.listenBrainzToken, vaultState.scrobble.lastFmSession, vaultState.scrobble.spotifyAccessToken, vaultState.scrobble.discordToken).count { it.isNotBlank() }.let { "$it of 4 connected" },
                     appearance = appearance,
                     onAppearanceChange = onAppearanceChange,
+                    onOpen = { sheet = it },
+                )
+                Sheet.SettingsAppearance -> AppearanceSettingsPage(
+                    appearance = appearance,
+                    onAppearanceChange = onAppearanceChange,
+                    onBack = { sheet = Sheet.Settings },
+                )
+                Sheet.SettingsBehaviour -> BehaviourSettingsPage(
+                    appearance = appearance,
+                    onAppearanceChange = onAppearanceChange,
+                    onBack = { sheet = Sheet.Settings },
+                )
+                Sheet.SettingsSharing -> SharingSettingsPage(
+                    appearance = appearance,
+                    onAppearanceChange = onAppearanceChange,
+                    onBack = { sheet = Sheet.Settings },
                 )
             }
             }
@@ -806,11 +837,7 @@ private fun AccountsScreen(
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                Image(
-                    painterResource(R.drawable.ic_cookie_lock),
-                    contentDescription = null,
-                    modifier = Modifier.size(104.dp),
-                )
+                Icon(Icons.Filled.Lock, contentDescription = null, tint = Color.White, modifier = Modifier.size(56.dp))
             }
             Spacer(Modifier.height(20.dp))
             Text(
@@ -1669,20 +1696,93 @@ private fun KeysScreen(
 }
 
 @Composable
+private fun SettingsNavRow(
+    title: String,
+    value: String,
+    tile: Color,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .clickable { onClick() }
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(tile),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(value, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
 private fun SettingsScreen(
     previewAccount: GoogleAccount? = null,
     detectedClient: String? = null,
+    keysSummary: String = "",
     appearance: AppearanceState,
     onAppearanceChange: (AppearanceState) -> Unit,
+    onOpen: (Sheet) -> Unit = {},
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var shizukuMsg by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf("") }
+    val behaviourValue = listOf(
+        if (appearance.reduceMotion) "Reduced motion" else null,
+        if (appearance.islandOverlay) "Island overlay" else null,
+        if (context.getSharedPreferences("ui_prefs", android.content.Context.MODE_PRIVATE)
+                .getBoolean("minimize_on_copy", false)
+        ) "Minimise on copy" else null,
+    ).filterNotNull().joinToString(" \u00b7 ").ifBlank { "Defaults" }
+    val savedCount = context.getSharedPreferences("ui_prefs", android.content.Context.MODE_PRIVATE)
+        .getStringSet("saved_looks", emptySet()).orEmpty().size
+    data class Entry(val title: String, val value: String, val tile: Color, val icon: androidx.compose.ui.graphics.vector.ImageVector, val keywords: String, val sheet: Sheet)
+    val entries = listOf(
+        Entry(
+            "Appearance",
+            "${appearance.look} \u00b7 ${appearance.themeMode}" + if (appearance.dayNight) " \u00b7 Day & night" else "",
+            MaterialTheme.colorScheme.primary, Icons.Filled.Settings,
+            "look theme color colour accent dynamic hex font corners density cards icon day night violet sunset mono pure black",
+            Sheet.SettingsAppearance,
+        ),
+        Entry(
+            "Behaviour & reliability", behaviourValue,
+            MaterialTheme.colorScheme.tertiary, Icons.Filled.Refresh,
+            "minimise minimize copy haptics clipboard clear island motion navigation bar slim shizuku battery keepalive",
+            Sheet.SettingsBehaviour,
+        ),
+        Entry(
+            "Keys & scrobbling", keysSummary.ifBlank { "Last.fm \u00b7 ListenBrainz \u00b7 Spotify \u00b7 Discord" },
+            MaterialTheme.colorScheme.secondary, Icons.Filled.Lock,
+            "keys last.fm lastfm listenbrainz spotify discord token scrobble",
+            Sheet.Keys,
+        ),
+        Entry(
+            "Sharing & looks", if (savedCount == 0) "Share codes, saved looks, reset" else "$savedCount saved look${if (savedCount == 1) "" else "s"}",
+            MaterialTheme.colorScheme.secondaryContainer, Icons.Filled.Share,
+            "share look code import saved reset copy paste community",
+            Sheet.SettingsSharing,
+        ),
+    )
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
         Text("Settings", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(16.dp))
-        Text("Appearance", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = query, onValueChange = { query = it },
+            label = { Text("Search settings", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            placeholder = { Text("accent, minimise, look code\u2026", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp),
+        )
+        Spacer(Modifier.height(16.dp))
         // Live preview: this mini card uses the theme being edited.
         Card(
             shape = RoundedCornerShape(28.dp),
@@ -1722,6 +1822,31 @@ private fun SettingsScreen(
             }
         }
         Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(20.dp))
+        val q = query.trim().lowercase()
+        val visible = if (q.isBlank()) entries else entries.filter { (it.title + " " + it.keywords).lowercase().contains(q) }
+        if (visible.isEmpty()) {
+            Text("Nothing matches \u201c$query\u201d.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        visible.forEach { e ->
+            SettingsNavRow(e.title, e.value, e.tile, e.icon) { onOpen(e.sheet) }
+            Spacer(Modifier.height(10.dp))
+        }
+        Spacer(Modifier.height(110.dp))
+    }
+}
+
+@Composable
+private fun AppearanceSettingsPage(
+    appearance: AppearanceState,
+    onAppearanceChange: (AppearanceState) -> Unit,
+    onBack: () -> Unit,
+) {
+    var hexInput by remember { mutableStateOf(appearance.accentHex) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
+        TextButton(onClick = onBack) { Text("\u2190 Settings", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        Text("Appearance", style = MaterialTheme.typography.headlineSmall)
+        Spacer(Modifier.height(16.dp))
         Text("Community looks", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(4.dp))
         Text("Named full looks inspired by Prism, Echo, BitChord and Metrolist. One tap applies theme, corners, cards and nav together.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1763,60 +1888,22 @@ private fun SettingsScreen(
             }
         }
         Spacer(Modifier.height(16.dp))
-        Text("Clipboard auto-clear", style = MaterialTheme.typography.titleSmall)
-        Spacer(Modifier.height(8.dp))
-        var clearSecs by remember { mutableStateOf(clipboardClearSeconds(context)) }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for ((secs, label) in listOf(30 to "30s", 60 to "60s", 120 to "2m", 0 to "Never")) {
-                FilterChip(
-                    selected = clearSecs == secs,
-                    onClick = {
-                        clearSecs = secs
-                        context.getSharedPreferences("ui_prefs", android.content.Context.MODE_PRIVATE)
-                            .edit().putInt("clip_clear_seconds", secs).apply()
-                    },
-                    label = { Text(label) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-        Spacer(Modifier.height(14.dp))
-        var hapticsOn by remember {
-            mutableStateOf(context.getSharedPreferences("ui_prefs", android.content.Context.MODE_PRIVATE).getBoolean("haptics", true))
-        }
+        Spacer(Modifier.height(16.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Haptic feedback", style = MaterialTheme.typography.titleSmall)
-                Text("Vibrate on copy actions", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Day & night auto", style = MaterialTheme.typography.titleSmall)
+                Text("Light by day (07:00-19:00), dark by night \u2014 overrides Theme above", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            androidx.compose.material3.Switch(
-                checked = hapticsOn,
-                onCheckedChange = {
-                    hapticsOn = it
-                    context.getSharedPreferences("ui_prefs", android.content.Context.MODE_PRIVATE)
-                        .edit().putBoolean("haptics", it).apply()
-                },
-            )
+            androidx.compose.material3.Switch(checked = appearance.dayNight, onCheckedChange = { onAppearanceChange(appearance.copy(dayNight = it)) })
         }
         Spacer(Modifier.height(10.dp))
-        var minimizeOnCopy by remember {
-            mutableStateOf(context.getSharedPreferences("ui_prefs", android.content.Context.MODE_PRIVATE).getBoolean("minimize_on_copy", false))
-        }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Minimise on copy", style = MaterialTheme.typography.titleSmall)
-                Text("After copying a token or code, jump to the home screen so you can paste into your player", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text("Dynamic colour", style = MaterialTheme.typography.titleSmall)
+                Text("Follow your wallpaper, or use Cookie Vault's fixed scheme with the accent below", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            androidx.compose.material3.Switch(
-                checked = minimizeOnCopy,
-                onCheckedChange = {
-                    minimizeOnCopy = it
-                    context.getSharedPreferences("ui_prefs", android.content.Context.MODE_PRIVATE)
-                        .edit().putBoolean("minimize_on_copy", it).apply()
-                },
-            )
+            androidx.compose.material3.Switch(checked = appearance.dynamicColor, onCheckedChange = { onAppearanceChange(appearance.copy(dynamicColor = it)) })
         }
-        Spacer(Modifier.height(16.dp))
         Text("Font size", style = MaterialTheme.typography.titleSmall)
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1891,6 +1978,23 @@ private fun SettingsScreen(
                 }
             }
         }
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = hexInput, onValueChange = { hexInput = it },
+                label = { Text("Custom accent hex", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                placeholder = { Text("6750A4", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                modifier = Modifier.weight(1f), singleLine = true, shape = RoundedCornerShape(16.dp),
+            )
+            FilledTonalButton(
+                onClick = {
+                    val cleaned = hexInput.trim().removePrefix("#")
+                    if (cleaned.length == 6 && cleaned.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }) {
+                        onAppearanceChange(appearance.copy(accentHex = cleaned.uppercase()))
+                    }
+                },
+            ) { Text("Apply", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
         Spacer(Modifier.height(14.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -1924,6 +2028,97 @@ private fun SettingsScreen(
                     modifier = Modifier.weight(1f),
                 )
             }
+        }
+        Spacer(Modifier.height(16.dp))
+        Text("Look", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        Text("Prism-style color personalities over Material You dynamic color.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(10.dp))
+        Looks.names.chunked(3).forEach { rowNames ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                rowNames.forEach { name ->
+                    FilterChip(
+                        selected = appearance.look == name,
+                        onClick = { onAppearanceChange(appearance.copy(look = name)) },
+                        label = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                repeat(3 - rowNames.size) { Spacer(Modifier.weight(1f)) }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+        Text("Current: ${appearance.look}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(110.dp))
+    }
+}
+
+@Composable
+private fun BehaviourSettingsPage(
+    appearance: AppearanceState,
+    onAppearanceChange: (AppearanceState) -> Unit,
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var shizukuMsg by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
+        TextButton(onClick = onBack) { Text("\u2190 Settings", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        Text("Behaviour & reliability", style = MaterialTheme.typography.headlineSmall)
+        Spacer(Modifier.height(16.dp))
+        Text("Clipboard auto-clear", style = MaterialTheme.typography.titleSmall)
+        Spacer(Modifier.height(8.dp))
+        var clearSecs by remember { mutableStateOf(clipboardClearSeconds(context)) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((secs, label) in listOf(30 to "30s", 60 to "60s", 120 to "2m", 0 to "Never")) {
+                FilterChip(
+                    selected = clearSecs == secs,
+                    onClick = {
+                        clearSecs = secs
+                        context.getSharedPreferences("ui_prefs", android.content.Context.MODE_PRIVATE)
+                            .edit().putInt("clip_clear_seconds", secs).apply()
+                    },
+                    label = { Text(label) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        var hapticsOn by remember {
+            mutableStateOf(context.getSharedPreferences("ui_prefs", android.content.Context.MODE_PRIVATE).getBoolean("haptics", true))
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Haptic feedback", style = MaterialTheme.typography.titleSmall)
+                Text("Vibrate on copy actions", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            androidx.compose.material3.Switch(
+                checked = hapticsOn,
+                onCheckedChange = {
+                    hapticsOn = it
+                    context.getSharedPreferences("ui_prefs", android.content.Context.MODE_PRIVATE)
+                        .edit().putBoolean("haptics", it).apply()
+                },
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        var minimizeOnCopy by remember {
+            mutableStateOf(context.getSharedPreferences("ui_prefs", android.content.Context.MODE_PRIVATE).getBoolean("minimize_on_copy", false))
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Minimise on copy", style = MaterialTheme.typography.titleSmall)
+                Text("After copying a token or code, jump to the home screen so you can paste into your player", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            androidx.compose.material3.Switch(
+                checked = minimizeOnCopy,
+                onCheckedChange = {
+                    minimizeOnCopy = it
+                    context.getSharedPreferences("ui_prefs", android.content.Context.MODE_PRIVATE)
+                        .edit().putBoolean("minimize_on_copy", it).apply()
+                },
+            )
         }
         Spacer(Modifier.height(16.dp))
         Text("Navigation bar", style = MaterialTheme.typography.titleSmall)
@@ -1978,6 +2173,82 @@ private fun SettingsScreen(
             androidx.compose.material3.Switch(checked = appearance.reduceMotion, onCheckedChange = { onAppearanceChange(appearance.copy(reduceMotion = it)) })
         }
         Spacer(Modifier.height(18.dp))
+        Text("Shizuku (optional)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "Cookie Vault works without Shizuku. With it, Cookie Vault can whitelist itself from battery optimization so 6-hour keep-alive checks run on time even on aggressive OEMs. Shizuku cannot read other apps' cookies, and Cookie Vault never tries.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FilledTonalButton(
+                onClick = {
+                    when {
+                        !ShizukuHelper.isInstalled(context) -> shizukuMsg = "Shizuku is not installed."
+                        !ShizukuHelper.isRunning() -> shizukuMsg = "Shizuku is installed but not running — open it and start the service."
+                        ShizukuHelper.hasPermission() -> shizukuMsg = "Permission already granted."
+                        else -> { ShizukuHelper.requestPermission(); shizukuMsg = "Permission requested — approve the Shizuku dialog." }
+                    }
+                },
+                modifier = Modifier.weight(1f),
+            ) { Text("Request permission", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            OutlinedButton(
+                onClick = {
+                    scope.launch(Dispatchers.IO) {
+                        val result = if (ShizukuHelper.hasPermission()) {
+                            ShizukuHelper.boostReliability(context)
+                            "Boosted. Whitelisted: ${ShizukuHelper.batteryWhitelisted(context)}"
+                        } else "Needs Shizuku permission first."
+                        withContext(Dispatchers.Main) { shizukuMsg = result }
+                    }
+                },
+                modifier = Modifier.weight(1f),
+            ) { Text("Boost reliability", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+        if (shizukuMsg.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Text(shizukuMsg, style = MaterialTheme.typography.bodySmall)
+        }
+        Spacer(Modifier.height(20.dp))
+        HelpSection("One sign-in, many accounts", "Sign in once per Google account inside Cookie Vault's browser. Each login is stored independently and encrypted on this device. Your home-screen widget is bound to one account and copies that account's token on tap.")
+        HelpSection("Pasting from desktop", "In Chrome/Firefox on music.youtube.com, open DevTools → Network, reload, click a request to youtubei/v1, and copy its Cookie header — or use a cookie-editor export (JSON) or cookies.txt. Cookie Vault accepts all three, plus Metrolist's ***INNERTUBE COOKIE*** token format.")
+        HelpSection("Will my login last forever?", "Honestly: no credential lasts forever. Google rotates session cookies and there is no refresh API. Cookie Vault re-checks every account every 6 hours, warns you before (not after) it matters, and re-sign-in takes under a minute. __Secure-3PAPISID cookies tend to survive longest.")
+        HelpSection("Where do the copies go?", "Metrolist, Prism, BitChord and LastWave all accept the same token text under their account / token-login screens. Cookie Vault only copies on your tap, and clears the clipboard after 60 seconds.")
+        HelpSection("Privacy", "No server, no analytics, no tracking. The vault is AES-256-GCM sealed with a device Keystore key and excluded from backups. Removing an account deletes its credentials here — sign out on Google too if you want the session fully revoked.")
+        Text("Battery & keep-alive checks", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Samsung, Xiaomi and Motorola aggressively kill background work. If checks seem late, allow Cookie Vault to run unrestricted (or use the Shizuku boost above):",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(10.dp))
+        OutlinedButton(
+            onClick = {
+                runCatching {
+                    context.startActivity(
+                        Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                            .setData(Uri.parse("package:${context.packageName}")),
+                    )
+                }
+            },
+        ) { Text("Allow background runs", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        Spacer(Modifier.height(110.dp))
+    }
+}
+
+@Composable
+private fun SharingSettingsPage(
+    appearance: AppearanceState,
+    onAppearanceChange: (AppearanceState) -> Unit,
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
+        TextButton(onClick = onBack) { Text("\u2190 Settings", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        Text("Sharing & looks", style = MaterialTheme.typography.headlineSmall)
+        Spacer(Modifier.height(16.dp))
         Text("Share this look", style = MaterialTheme.typography.titleSmall)
         Spacer(Modifier.height(4.dp))
         Text(
@@ -2052,87 +2323,26 @@ private fun SettingsScreen(
             }
         }
         Spacer(Modifier.height(24.dp))
-        Text("Look", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(4.dp))
-        Text("Prism-style color personalities over Material You dynamic color.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(10.dp))
-        Looks.names.chunked(3).forEach { rowNames ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                rowNames.forEach { name ->
-                    FilterChip(
-                        selected = appearance.look == name,
-                        onClick = { onAppearanceChange(appearance.copy(look = name)) },
-                        label = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                repeat(3 - rowNames.size) { Spacer(Modifier.weight(1f)) }
-            }
-            Spacer(Modifier.height(8.dp))
-        }
-        Text("Current: ${appearance.look}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(20.dp))
-        Text("Shizuku (optional)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "Cookie Vault works without Shizuku. With it, Cookie Vault can whitelist itself from battery optimization so 6-hour keep-alive checks run on time even on aggressive OEMs. Shizuku cannot read other apps' cookies, and Cookie Vault never tries.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Text("Reset", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(8.dp))
+        Text("Put every appearance choice back to fresh-install defaults. Saved looks and accounts stay.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            FilledTonalButton(
-                onClick = {
-                    when {
-                        !ShizukuHelper.isInstalled(context) -> shizukuMsg = "Shizuku is not installed."
-                        !ShizukuHelper.isRunning() -> shizukuMsg = "Shizuku is installed but not running — open it and start the service."
-                        ShizukuHelper.hasPermission() -> shizukuMsg = "Permission already granted."
-                        else -> { ShizukuHelper.requestPermission(); shizukuMsg = "Permission requested — approve the Shizuku dialog." }
-                    }
-                },
-                modifier = Modifier.weight(1f),
-            ) { Text("Request permission", maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            OutlinedButton(
-                onClick = {
-                    scope.launch(Dispatchers.IO) {
-                        val result = if (ShizukuHelper.hasPermission()) {
-                            ShizukuHelper.boostReliability(context)
-                            "Boosted. Whitelisted: ${ShizukuHelper.batteryWhitelisted(context)}"
-                        } else "Needs Shizuku permission first."
-                        withContext(Dispatchers.Main) { shizukuMsg = result }
-                    }
-                },
-                modifier = Modifier.weight(1f),
-            ) { Text("Boost reliability", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        var confirmReset by remember { mutableStateOf(false) }
+        OutlinedButton(onClick = { confirmReset = true }, modifier = Modifier.fillMaxWidth()) {
+            Text("Reset appearance", maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (shizukuMsg.isNotBlank()) {
-            Spacer(Modifier.height(8.dp))
-            Text(shizukuMsg, style = MaterialTheme.typography.bodySmall)
+        if (confirmReset) {
+            AlertDialog(
+                onDismissRequest = { confirmReset = false },
+                title = { Text("Reset appearance?", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                text = { Text("Look, theme, accent, fonts, corners, card style, navigation and motion return to defaults.") },
+                confirmButton = {
+                    TextButton(onClick = { confirmReset = false; onAppearanceChange(AppearanceState()) }) { Text("Reset", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                },
+                dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel", maxLines = 1, overflow = TextOverflow.Ellipsis) } },
+            )
         }
-        Spacer(Modifier.height(20.dp))
-        HelpSection("One sign-in, many accounts", "Sign in once per Google account inside Cookie Vault's browser. Each login is stored independently and encrypted on this device. Your home-screen widget is bound to one account and copies that account's token on tap.")
-        HelpSection("Pasting from desktop", "In Chrome/Firefox on music.youtube.com, open DevTools → Network, reload, click a request to youtubei/v1, and copy its Cookie header — or use a cookie-editor export (JSON) or cookies.txt. Cookie Vault accepts all three, plus Metrolist's ***INNERTUBE COOKIE*** token format.")
-        HelpSection("Will my login last forever?", "Honestly: no credential lasts forever. Google rotates session cookies and there is no refresh API. Cookie Vault re-checks every account every 6 hours, warns you before (not after) it matters, and re-sign-in takes under a minute. __Secure-3PAPISID cookies tend to survive longest.")
-        HelpSection("Where do the copies go?", "Metrolist, Prism, BitChord and LastWave all accept the same token text under their account / token-login screens. Cookie Vault only copies on your tap, and clears the clipboard after 60 seconds.")
-        HelpSection("Privacy", "No server, no analytics, no tracking. The vault is AES-256-GCM sealed with a device Keystore key and excluded from backups. Removing an account deletes its credentials here — sign out on Google too if you want the session fully revoked.")
-        Text("Battery & keep-alive checks", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(6.dp))
-        Text(
-            "Samsung, Xiaomi and Motorola aggressively kill background work. If checks seem late, allow Cookie Vault to run unrestricted (or use the Shizuku boost above):",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(10.dp))
-        OutlinedButton(
-            onClick = {
-                runCatching {
-                    context.startActivity(
-                        Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
-                            .setData(Uri.parse("package:${context.packageName}")),
-                    )
-                }
-            },
-        ) { Text("Allow background runs", maxLines = 1, overflow = TextOverflow.Ellipsis) }
         Spacer(Modifier.height(110.dp))
     }
 }

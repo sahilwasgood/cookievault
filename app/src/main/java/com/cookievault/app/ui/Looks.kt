@@ -53,8 +53,11 @@ object Looks {
         dark: Boolean,
         accentHex: String = "",
         pureBlack: Boolean = false,
+        dynamic: Boolean = true,
     ): ColorScheme {
-        val base = if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        val base = if (!dynamic) {
+            if (dark) darkColorScheme() else lightColorScheme()
+        } else if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         val accent = accentFor(look, dark)
         var scheme = if (accent != null) base.copy(
             primary = accent.primary,
