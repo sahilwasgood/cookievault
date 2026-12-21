@@ -581,6 +581,7 @@ private fun TuneVaultRoot(
             }
         },
         topBar = {
+            if (sheet !is Sheet.AddWeb && sheet !is Sheet.RefreshWeb) {
             TopAppBar(
                 title = { Text("TuneVault", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 actions = {
@@ -593,6 +594,7 @@ private fun TuneVaultRoot(
                     }
                 },
             )
+            }
         },
         bottomBar = {
             if (sheet is Sheet.Accounts || sheet is Sheet.Keys || sheet is Sheet.Settings) {
@@ -1536,7 +1538,7 @@ private fun SettingsScreen(
     val scope = rememberCoroutineScope()
     var shizukuMsg by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
-        Text("How TuneVault works", style = MaterialTheme.typography.headlineSmall)
+        Text("Settings", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(16.dp))
         Text("Appearance", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(12.dp))

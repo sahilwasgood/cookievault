@@ -275,7 +275,7 @@ fun LoginWebViewScreen(
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             shadowElevation = 6.dp,
-            modifier = Modifier.statusBarsPadding().padding(16.dp).size(44.dp)
+            modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(16.dp).size(44.dp)
                 .clip(CircleShape)
                 .clickable { onBack() },
         ) {

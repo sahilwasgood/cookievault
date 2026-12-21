@@ -13,3 +13,6 @@ captures/
 # signing
 keystore.properties
 release.keystore
+
+# emulator (local only)
+.avd/
