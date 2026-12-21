@@ -5,9 +5,9 @@
     <group android:scaleX="0.93" android:scaleY="0.93" android:pivotX="54" android:pivotY="54">
     <path android:fillColor="@android:color/transparent" android:strokeColor="#FFF6EA"
         android:strokeWidth="4" android:strokeLineCap="round" android:pathData="M86.4,50.0 A34,34 0 1,1 72.0,25.2" />
-    <path android:fillColor="@android:color/transparent" android:strokeColor="#FFF6EA"
+    <path android:fillColor="@android:color/transparent" android:strokeColor="#FDE0AB"
         android:strokeWidth="11" android:pathData="M32,54 a22,22 0 1,0 44,0 a22,22 0 1,0 -44,0 Z" />
-    <path android:fillColor="@android:color/transparent" android:strokeColor="#FFF6EA"
+    <path android:fillColor="@android:color/transparent" android:strokeColor="#FBCFE8"
         android:strokeWidth="5" android:pathData="M46.5,55.5 a9.5,9.5 0 1,0 19,0 a9.5,9.5 0 1,0 -19,0 Z" />
     </group>
 </vector>
