@@ -138,7 +138,7 @@ fun clipboardClearSeconds(context: Context): Int =
     context.getSharedPreferences("ui_prefs", Context.MODE_PRIVATE).getInt("clip_clear_seconds", 60)
 
 /** Copies and schedules a clipboard clear (tokens are credentials). */
-fun copySecret(context: Context, label: String, text: String) {
+fun copySecret(context: Context, label: String, text: String, minimize: Boolean = false) {
     val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
     val clip = ClipData.newPlainText(label, text)
     if (android.os.Build.VERSION.SDK_INT >= 33) {
@@ -156,6 +156,16 @@ fun copySecret(context: Context, label: String, text: String) {
         if (clearSecs > 0) "Copied \u2014 clears in ${clearSecs}s" else "Copied",
         Toast.LENGTH_SHORT,
     ).show()
+    // Ente Auth-style: optionally drop to the home screen right after copying
+    // so the user can paste straight into their player. Off unless enabled.
+    if (minimize && context.getSharedPreferences("ui_prefs", Context.MODE_PRIVATE).getBoolean("minimize_on_copy", false)) {
+        val act = context as? android.app.Activity
+        if (act != null) act.moveTaskToBack(true)
+        else context.startActivity(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }
     if (clearSecs > 0) {
         Handler(Looper.getMainLooper()).postDelayed({
             runCatching {
@@ -475,6 +485,21 @@ private fun TuneVaultRoot(
     val crypto = remember { CryptoVault(context.applicationContext) }
     var vaultState by remember { mutableStateOf(crypto.load()) }
     var sheet by remember { mutableStateOf<Sheet>(Sheet.Accounts) }
+    val detectedClient = remember {
+        val pm = context.packageManager
+        listOf(
+            "Metrolist" to "com.metrolist.music",
+            "Prism" to "com.prism.music",
+            "LastWave" to "com.lastwave.app",
+            "Echo" to "echo.music.iad1tya",
+            "ArchiveTune" to "moe.rukamori.archivetune",
+            "SimpMusic" to "com.maxrave.simpmusic",
+        ).firstOrNull { (_, pkg) ->
+            runCatching { pm.getPackageInfo(pkg, 0) }.isSuccess ||
+                pm.getLaunchIntentForPackage(pkg) != null
+        }?.first
+    }
+    var pasteTargetApp by remember { mutableStateOf(detectedClient ?: "Generic") }
     var islandText by remember { mutableStateOf<String?>(null) }
     fun showIsland(message: String) { islandText = message }
     androidx.compose.runtime.LaunchedEffect(islandText) {
@@ -567,19 +592,18 @@ private fun TuneVaultRoot(
         sheet = Sheet.Accounts
     }
 
+    // System back walks the in-app stack instead of exiting from everywhere.
+    // (The sign-in WebView registers its own BackHandler for history first.)
+    androidx.activity.compose.BackHandler(
+        enabled = sheet !is Sheet.Accounts && sheet !is Sheet.AddWeb && sheet !is Sheet.RefreshWeb,
+    ) {
+        sheet = when (sheet) {
+            Sheet.AddPaste -> Sheet.AddMethod
+            else -> Sheet.Accounts
+        }
+    }
+
     Scaffold(
-        floatingActionButton = {
-            if (sheet is Sheet.Accounts && vaultState.accounts.isNotEmpty()) {
-                ExtendedFloatingActionButton(
-                    onClick = { sheet = Sheet.AddMethod },
-                    shape = RoundedCornerShape(20.dp),
-                ) {
-                    Icon(Icons.Filled.Add, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Add account", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        },
         topBar = {
             if (sheet !is Sheet.AddWeb && sheet !is Sheet.RefreshWeb) {
             TopAppBar(
@@ -631,6 +655,7 @@ private fun TuneVaultRoot(
             ) { current ->
             when (val currentSheet = current) {
                 Sheet.Accounts -> AccountsScreen(
+                    detectedClient = detectedClient,
                     cardStyle = appearance.cardStyle,
                     vault = vaultState,
                     onSelect = { sheet = Sheet.Detail(it) },
@@ -643,13 +668,14 @@ private fun TuneVaultRoot(
                             context,
                             "TuneVault token",
                             CookieParser.buildTokenText(acc.cookie, acc.visitorData, acc.effectiveDataSyncId, acc.authUser, acc.name, acc.email, acc.handle),
+                            minimize = true,
                         )
                     },
                 )
                 is Sheet.Detail -> AccountDetailScreen(
                     account = vaultState.accounts.firstOrNull { it.id == currentSheet.accountId },
                     onBack = { sheet = Sheet.Accounts },
-                    onCopy = { label, text -> copySecret(context, label, text); showIsland("Copied $label") },
+                    onCopy = { label, text -> copySecret(context, label, text, minimize = true); showIsland("Copied $label") },
                     onValidate = { validate(it) },
                     onRefresh = { sheet = Sheet.RefreshWeb(it) },
                     onDelete = { acc ->
@@ -663,6 +689,9 @@ private fun TuneVaultRoot(
                     },
                 )
                 Sheet.AddMethod -> AddMethodScreen(
+                    selectedPlayer = pasteTargetApp,
+                    detectedClient = detectedClient,
+                    onPlayerSelected = { pasteTargetApp = it },
                     onWeb = { clearGoogleCookies(); sheet = Sheet.AddWeb },
                     onPaste = { sheet = Sheet.AddPaste },
                     onBack = { sheet = Sheet.Accounts },
@@ -680,7 +709,8 @@ private fun TuneVaultRoot(
                     onBack = { sheet = Sheet.Detail(currentSheet.accountId) },
                 )
                 Sheet.AddPaste -> PasteAccountScreen(
-                    onBack = { sheet = Sheet.Accounts },
+                    targetApp = pasteTargetApp,
+                    onBack = { sheet = Sheet.AddMethod },
                     onSave = { account ->
                         upsert(account)
                         validate(account)
@@ -690,9 +720,11 @@ private fun TuneVaultRoot(
                 Sheet.Keys -> KeysScreen(
                     keys = vaultState.scrobble,
                     onSave = { keys -> save(vaultState.copy(scrobble = keys)) },
-                    onCopy = { label, text -> copySecret(context, label, text) },
+                    onCopy = { label, text -> copySecret(context, label, text, minimize = true) },
                 )
                 Sheet.Settings -> SettingsScreen(
+                    previewAccount = vaultState.accounts.firstOrNull(),
+                    detectedClient = detectedClient,
                     appearance = appearance,
                     onAppearanceChange = onAppearanceChange,
                 )
@@ -748,6 +780,7 @@ private fun StatusChip(status: AccountStatus) {
 
 @Composable
 private fun AccountsScreen(
+    detectedClient: String? = null,
     vault: Vault,
     onSelect: (String) -> Unit,
     onAdd: () -> Unit,
@@ -803,7 +836,9 @@ private fun AccountsScreen(
         Spacer(Modifier.height(4.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "${vault.accounts.size} account${if (vault.accounts.size == 1) "" else "s"} \u00b7 $validCount valid \u2014 tap a card to copy its token.",
+                "${vault.accounts.size} account${if (vault.accounts.size == 1) "" else "s"} \u00b7 $validCount valid" +
+                    (if (detectedClient != null) " \u00b7 $detectedClient detected" else "") +
+                    " \u2014 tap a card to copy its token.",
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -891,7 +926,7 @@ private fun AccountsScreen(
                             onClick = { onQuickCopy(account) },
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             shape = RoundedCornerShape(16.dp),
-                        ) { Text("Copy token", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        ) { Text(if (detectedClient != null) "Copy for $detectedClient" else "Copy token", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         FilledTonalButton(
                             onClick = { onValidate(account) },
                             modifier = Modifier.heightIn(min = 48.dp),
@@ -1210,9 +1245,30 @@ private fun AccountDetailScreen(
     }
 }
 
+private val pasteCapablePlayers = listOf(
+    "Metrolist", "Prism", "LastWave", "Echo", "ArchiveTune", "SimpMusic", "vivi", "Convx", "Muzza", "Flow", "Generic",
+)
+private val webViewOnlyPlayers = listOf("BitChord", "Mochy", "InnerTune")
+
+/** Where the user can copy a token/cookie FROM, per source player. */
+private fun copySourceInstructions(player: String): String = when (player) {
+    "Metrolist" -> "In Metrolist open Settings \u2192 Account and copy the token (or use Backup & restore \u2192 Export). Paste that whole token blob here."
+    "Prism" -> "In Prism open Settings \u2192 Account \u2192 Copy token / export, then paste the whole blob here."
+    "LastWave" -> "In LastWave open Settings \u2192 Account and copy your token, then paste it here."
+    "Echo" -> "In Echo open Settings \u2192 Account \u2192 copy token, then paste it here."
+    "ArchiveTune" -> "In ArchiveTune open Settings \u2192 Account \u2192 copy token, then paste it here."
+    "SimpMusic" -> "In SimpMusic open Settings \u2192 Account \u2192 copy token, then paste it here."
+    else -> "Copy from a signed-in music.youtube.com tab in your browser (DevTools \u2192 Network \u2192 copy the Cookie header), a Metrolist-format token, browser JSON, or a cookies.txt export \u2014 then paste it here."
+}
+
 @Composable
-private fun AddMethodScreen(onWeb: () -> Unit, onPaste: () -> Unit, onBack: () -> Unit) {
-    Column(Modifier.fillMaxSize().padding(20.dp)) {
+private fun AddMethodScreen(
+    selectedPlayer: String = "Generic",
+    onPlayerSelected: (String) -> Unit = {},
+    detectedClient: String? = null,
+    onWeb: () -> Unit, onPaste: () -> Unit, onBack: () -> Unit,
+) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
         TextButton(onClick = onBack) { Text("← Accounts", maxLines = 1, overflow = TextOverflow.Ellipsis) }
         Text("Add an account", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(8.dp))
@@ -1220,7 +1276,46 @@ private fun AddMethodScreen(onWeb: () -> Unit, onPaste: () -> Unit, onBack: () -
             "Sign in once here, then copy the token into any YTM client in one tap.",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(20.dp))
+        Text("Which music player do you use?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            if (detectedClient != null) "We found $detectedClient on this phone \u2014 it's pre-selected below."
+            else "Pick your player and we'll tailor the copy steps and labels for it.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(10.dp))
+        (pasteCapablePlayers + webViewOnlyPlayers).chunked(3).forEach { rowPlayers ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                rowPlayers.forEach { player ->
+                    FilterChip(
+                        selected = selectedPlayer == player,
+                        onClick = { onPlayerSelected(player) },
+                        label = { Text(player, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                repeat(3 - rowPlayers.size) { Spacer(Modifier.weight(1f)) }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+        if (selectedPlayer in webViewOnlyPlayers) {
+            Text(
+                "$selectedPlayer signs in inside its own WebView by design \u2014 there is no token to copy from it, and TuneVault can't inject one. Sign in directly inside $selectedPlayer, or add the account here and copy into a paste-capable player like Metrolist or Prism.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Color(0xFFFBBF24),
+            )
+            Spacer(Modifier.height(8.dp))
+        } else {
+            Text(
+                copySourceInstructions(selectedPlayer),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+        }
+        Spacer(Modifier.height(12.dp))
         Card(onClick = onWeb, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(20.dp)) {
                 Text("Sign in with Google", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -1233,14 +1328,21 @@ private fun AddMethodScreen(onWeb: () -> Unit, onPaste: () -> Unit, onBack: () -
             Column(Modifier.padding(20.dp)) {
                 Text("Paste token or cookie", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
-                Text("Paste a Metrolist token blob, a Cookie header, a browser JSON export, or a cookies.txt. Best if you already signed in on desktop.")
+                Text(
+                    if (selectedPlayer in webViewOnlyPlayers) "Still works to keep a backup copy here \u2014 but $selectedPlayer itself can't import it."
+                    else "Paste a Metrolist token blob, a Cookie header, a browser JSON export, or a cookies.txt. Best if you already signed in on desktop."
+                )
             }
         }
+        Spacer(Modifier.height(32.dp))
     }
 }
 
 @Composable
-private fun PasteAccountScreen(onBack: () -> Unit, onSave: (GoogleAccount) -> Unit) {
+private fun PasteAccountScreen(
+    targetApp: String = "Generic",
+    onBack: () -> Unit, onSave: (GoogleAccount) -> Unit,
+) {
     val context = LocalContext.current
     var text by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
@@ -1260,8 +1362,36 @@ private fun PasteAccountScreen(onBack: () -> Unit, onSave: (GoogleAccount) -> Un
         TextButton(onClick = onBack) { Text("← Back", maxLines = 1, overflow = TextOverflow.Ellipsis) }
         Text("Paste token or cookie", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(8.dp))
+        if (targetApp in webViewOnlyPlayers) {
+            Text(
+                "$targetApp is WebView-only: it can't import a pasted token. You can still save a backup copy here and copy it into a paste-capable player later.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color(0xFFFBBF24),
+            )
+        } else {
+            Text(
+                copySourceInstructions(targetApp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        Text("What to paste (example)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(6.dp))
+        Box(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainer)
+                .padding(14.dp),
+        ) {
+            Text(
+                "***INNERTUBE COOKIE***\nSAPISID=\u2026; __Secure-3PAPISID=\u2026; \u2026\n***VISITOR DATA***\n\u2026\n***DATASYNC ID***\n\u2026\n***AUTH USER***\n0",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        Spacer(Modifier.height(6.dp))
         Text(
-            "Accepts the ***INNERTUBE COOKIE*** token format, a raw Cookie header, browser JSON, or Netscape cookies.txt.",
+            "A raw Cookie header, browser JSON, or Netscape cookies.txt also works.",
+            style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(18.dp))
@@ -1333,7 +1463,7 @@ private fun PasteAccountScreen(onBack: () -> Unit, onSave: (GoogleAccount) -> Un
             enabled = hasSid,
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
             shape = RoundedCornerShape(18.dp),
-        ) { Text("Save account", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        ) { Text(if (targetApp == "Generic") "Save account" else "Save account from $targetApp", maxLines = 1, overflow = TextOverflow.Ellipsis) }
     }
 }
 
@@ -1525,12 +1655,14 @@ private fun KeysScreen(
             FilledTonalButton(onClick = { onSave(keys.copy(discordToken = discordToken.trim())) }, modifier = Modifier.weight(1f)) { Text("Save", maxLines = 1, overflow = TextOverflow.Ellipsis) }
             OutlinedButton(onClick = { if (discordToken.isNotBlank()) onCopy("Discord token", discordToken) }, modifier = Modifier.weight(1f)) { Text("Copy", maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
-        Spacer(Modifier.height(32.dp))
+        Spacer(Modifier.height(110.dp))
     }
 }
 
 @Composable
 private fun SettingsScreen(
+    previewAccount: GoogleAccount? = null,
+    detectedClient: String? = null,
     appearance: AppearanceState,
     onAppearanceChange: (AppearanceState) -> Unit,
 ) {
@@ -1558,21 +1690,57 @@ private fun SettingsScreen(
                         .background(MaterialTheme.colorScheme.primaryContainer),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("A", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    Text(previewAccount?.initials ?: "?", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("Ada Lovelace", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("ada@example.com", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        previewAccount?.displayName ?: "Your account",
+                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        previewAccount?.email?.ifBlank { previewAccount.handle }?.ifBlank { "Signed in" } ?: "Add an account to preview it here",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
                 }
-                StatusChip(AccountStatus.VALID)
+                StatusChip(previewAccount?.status ?: AccountStatus.UNKNOWN)
             }
             Row(Modifier.padding(horizontal = 18.dp).padding(bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = {}, modifier = Modifier.weight(1f)) { Text("Copy token", maxLines = 1) }
+                Button(onClick = {}, modifier = Modifier.weight(1f)) {
+                    Text(if (detectedClient != null) "Copy for $detectedClient" else "Copy token", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
                 FilledTonalButton(onClick = {}) { Icon(Icons.Filled.Refresh, contentDescription = null) }
             }
         }
         Spacer(Modifier.height(18.dp))
+        Text("Community looks", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        Text("Named full looks inspired by Prism, Echo, BitChord and Metrolist. One tap applies theme, corners, cards and nav together.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(10.dp))
+        val communityLooks = listOf(
+            "Prism Original" to appearance.copy(look = "Aurora", themeMode = "dark", fontFamily = "Manrope", corners = "Rounded", cardStyle = "Gradient", navStyle = "Floating", accentHex = ""),
+            "Echo Minimal" to appearance.copy(look = "Mono", themeMode = "system", fontFamily = "System", corners = "Compact", density = "Compact", cardStyle = "Flat", navStyle = "Docked", navSlim = true, accentHex = ""),
+            "BitChord AMOLED" to appearance.copy(look = "Ocean", themeMode = "dark", pureBlack = true, fontFamily = "System", corners = "Compact", cardStyle = "Flat", navStyle = "Docked", accentHex = ""),
+            "Metrolist Violet" to appearance.copy(look = "Dynamic", themeMode = "system", accentHex = "6750A4", corners = "Extra round", cardStyle = "Gradient", navStyle = "Floating"),
+            "Sakura Soft" to appearance.copy(look = "Sakura", themeMode = "light", fontFamily = "Outfit", density = "Roomy", corners = "Extra round", cardStyle = "Glass", accentHex = ""),
+            "Midnight Pro" to appearance.copy(look = "Midnight", themeMode = "dark", pureBlack = true, fontFamily = "System", corners = "Compact", cardStyle = "Flat", navStyle = "Docked", navSlim = true, accentHex = ""),
+        )
+        communityLooks.chunked(2).forEach { rowLooks ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                rowLooks.forEach { (name, preset) ->
+                    FilterChip(
+                        selected = appearance.look == preset.look && appearance.themeMode == preset.themeMode &&
+                            appearance.cardStyle == preset.cardStyle && appearance.accentHex == preset.accentHex,
+                        onClick = { onAppearanceChange(preset) },
+                        label = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                repeat(2 - rowLooks.size) { Spacer(Modifier.weight(1f)) }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+        Spacer(Modifier.height(10.dp))
         Text("Theme", style = MaterialTheme.typography.titleSmall)
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1618,6 +1786,24 @@ private fun SettingsScreen(
                     hapticsOn = it
                     context.getSharedPreferences("ui_prefs", android.content.Context.MODE_PRIVATE)
                         .edit().putBoolean("haptics", it).apply()
+                },
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        var minimizeOnCopy by remember {
+            mutableStateOf(context.getSharedPreferences("ui_prefs", android.content.Context.MODE_PRIVATE).getBoolean("minimize_on_copy", false))
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Minimise on copy", style = MaterialTheme.typography.titleSmall)
+                Text("After copying a token or code, jump to the home screen so you can paste into your player", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            androidx.compose.material3.Switch(
+                checked = minimizeOnCopy,
+                onCheckedChange = {
+                    minimizeOnCopy = it
+                    context.getSharedPreferences("ui_prefs", android.content.Context.MODE_PRIVATE)
+                        .edit().putBoolean("minimize_on_copy", it).apply()
                 },
             )
         }
@@ -1861,26 +2047,19 @@ private fun SettingsScreen(
         Spacer(Modifier.height(4.dp))
         Text("Prism-style color personalities over Material You dynamic color.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Looks.names.take(4).forEach { name ->
-                FilterChip(
-                    selected = appearance.look == name,
-                    onClick = { onAppearanceChange(appearance.copy(look = name)) },
-                    label = { Text(name) },
-                    modifier = Modifier.weight(1f),
-                )
+        Looks.names.chunked(3).forEach { rowNames ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                rowNames.forEach { name ->
+                    FilterChip(
+                        selected = appearance.look == name,
+                        onClick = { onAppearanceChange(appearance.copy(look = name)) },
+                        label = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                repeat(3 - rowNames.size) { Spacer(Modifier.weight(1f)) }
             }
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Looks.names.drop(4).forEach { name ->
-                FilterChip(
-                    selected = appearance.look == name,
-                    onClick = { onAppearanceChange(appearance.copy(look = name)) },
-                    label = { Text(name) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
+            Spacer(Modifier.height(8.dp))
         }
         Text("Current: ${appearance.look}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(20.dp))
@@ -1945,7 +2124,7 @@ private fun SettingsScreen(
                 }
             },
         ) { Text("Allow background runs", maxLines = 1, overflow = TextOverflow.Ellipsis) }
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(110.dp))
     }
 }
 

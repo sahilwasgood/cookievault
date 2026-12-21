@@ -114,7 +114,8 @@ private fun isMusicOrigin(url: String?): Boolean {
  * Full-screen Google sign-in, Mochy-style: no app bar, no chrome — just the
  * WebView, a floating close pill, and auto-detection the moment the session
  * lands on music.youtube.com (plus polling, because page-finished alone is
- * unreliable). Manual "Complete sign-in" remains as the fallback.
+ * unreliable on some pages, so a slow poll also runs; there is deliberately
+ * no manual button bar — detection is automatic, paste flow is one tap back.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @androidx.compose.runtime.Composable
@@ -281,41 +282,6 @@ fun LoginWebViewScreen(
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(Icons.Filled.Close, contentDescription = "Close sign-in")
-            }
-        }
-
-        // Floating action pill pinned above the system navigation bar.
-        Box(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .navigationBarsPadding().imePadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Surface(
-                shape = RoundedCornerShape(32.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shadowElevation = 10.dp,
-                tonalElevation = 4.dp,
-            ) {
-                Row(
-                    Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        hint,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f, fill = false),
-                        maxLines = 2,
-                    )
-                    Button(
-                        onClick = { attemptExtract(webView, manual = true) },
-                        shape = RoundedCornerShape(24.dp),
-                        modifier = Modifier.height(48.dp),
-                    ) { Text("Complete sign-in", maxLines = 1) }
-                    TextButton(onClick = onPasteInstead) { Text("Paste", maxLines = 1) }
-                }
             }
         }
 

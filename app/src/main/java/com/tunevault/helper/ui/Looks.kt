@@ -14,7 +14,10 @@ import androidx.compose.ui.graphics.Color
  * drives the base. Stored as a plain (non-secret) preference.
  */
 object Looks {
-    val names = listOf("Dynamic", "Aurora", "Ocean", "Sakura", "Forest", "Amber", "Mono")
+    val names = listOf(
+        "Dynamic", "Aurora", "Ocean", "Sakura", "Forest", "Amber", "Mono",
+        "Midnight", "Sunset", "Lagoon", "Lavender", "Crimson",
+    )
 
     private data class Accent(val primary: Color, val secondary: Color, val tertiary: Color)
 
@@ -31,6 +34,16 @@ object Looks {
             else Accent(Color(0xFFB45309), Color(0xFFD97706), Color(0xFFEA580C))
         "Mono" -> if (dark) Accent(Color(0xFFE7E5E4), Color(0xFFA8A29E), Color(0xFFD6D3D1))
             else Accent(Color(0xFF292524), Color(0xFF57534E), Color(0xFF78716C))
+        "Midnight" -> if (dark) Accent(Color(0xFFA5B4FC), Color(0xFF818CF8), Color(0xFFC4B5FD))
+            else Accent(Color(0xFF3730A3), Color(0xFF4338CA), Color(0xFF6D28D9))
+        "Sunset" -> if (dark) Accent(Color(0xFFFB923C), Color(0xFFF472B6), Color(0xFFFACC15))
+            else Accent(Color(0xFFC2410C), Color(0xFFDB2777), Color(0xFFCA8A04))
+        "Lagoon" -> if (dark) Accent(Color(0xFF5EEAD4), Color(0xFF2DD4BF), Color(0xFF38BDF8))
+            else Accent(Color(0xFF0F766E), Color(0xFF0891B2), Color(0xFF0369A1))
+        "Lavender" -> if (dark) Accent(Color(0xFFDDD6FE), Color(0xFFC4B5FD), Color(0xFFFBCFE8))
+            else Accent(Color(0xFF6D28D9), Color(0xFF7C3AED), Color(0xFFBE185D))
+        "Crimson" -> if (dark) Accent(Color(0xFFFCA5A5), Color(0xFFF87171), Color(0xFFFB923C))
+            else Accent(Color(0xFF991B1B), Color(0xFFB91C1C), Color(0xFFEA580C))
         else -> null
     }
 
