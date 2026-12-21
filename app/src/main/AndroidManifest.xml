@@ -6,7 +6,7 @@
 
     <!-- Package visibility (Android 11+): without these declarations the
          system reports every other app as "not installed", even when present.
-         Lists every client TuneVault can copy-and-open into, plus Shizuku. -->
+         Lists every client Cookie Vault can copy-and-open into, plus Shizuku. -->
     <queries>
         <package android:name="com.metrolist.music" />
         <package android:name="com.prism.music" />
@@ -26,12 +26,12 @@
     </queries>
 
     <application
-        android:name=".TuneVaultApp"
+        android:name=".CookieVaultApp"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@style/Theme.TuneVault">
+        android:theme="@style/Theme.CookieVault">
 
         <activity
             android:name=".MainActivity"
@@ -78,7 +78,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="tunevault" android:host="lastfm" />
+                <data android:scheme="cookievault" android:host="lastfm" />
             </intent-filter>
         </activity>
 
@@ -92,7 +92,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="tunevault" android:host="spotify" />
+                <data android:scheme="cookievault" android:host="spotify" />
             </intent-filter>
         </activity>
 

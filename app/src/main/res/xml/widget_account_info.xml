@@ -8,6 +8,6 @@
     android:initialLayout="@layout/widget_account_layout"
     android:description="@string/widget_description"
     android:previewLayout="@layout/widget_account_layout"
-    android:configure="com.tunevault.helper.widget.WidgetConfigActivity"
+    android:configure="com.cookievault.app.widget.WidgetConfigActivity"
     android:resizeMode="horizontal|vertical"
     android:widgetCategory="home_screen" />

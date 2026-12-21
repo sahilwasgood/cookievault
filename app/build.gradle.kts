@@ -11,7 +11,7 @@ val keystoreProps = Properties().apply {
 }
 
 android {
-    namespace = "com.tunevault.helper"
+    namespace = "com.cookievault.app"
     compileSdk = 36
 
     signingConfigs {
@@ -26,11 +26,11 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.tunevault.helper"
+        applicationId = "com.cookievault.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 15
-        versionName = "0.8.1"
+        versionCode = 16
+        versionName = "0.9.0"
     }
 
     buildTypes {
