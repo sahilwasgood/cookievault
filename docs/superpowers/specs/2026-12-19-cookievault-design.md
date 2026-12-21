@@ -1,4 +1,4 @@
-# TuneVault — YTM Cookie & Key Helper (Design + Research)
+# Cookie Vault — YTM Cookie & Key Helper (Design + Research)
 
 Date: 2026-12-19 · Status: building v1
 
@@ -69,7 +69,7 @@ ytmusicapi. We promise detection + fast re-login, not immortality.
 - **Discord RP:** OAuth2+PKCE (Metrolist) with refresh token in encrypted settings.
 - **teal.fm:** ATProto app password + DID. **LRCLIB/KuGou:** no auth.
 
-## Product: TuneVault
+## Product: Cookie Vault
 
 Android-first (the clients' home platform; only place with real Glance widgets),
 native Kotlin + Jetpack Compose (Material 3), single Gradle module.
@@ -91,7 +91,7 @@ Features (v1):
   WorkManager periodic worker (every 6 h) re-validates all accounts and posts a
   notification only on expiry. Re-harvest is one tap.
 - **Keys vault:** Last.fm (api key + secret + username → browser-token exchange via
-  `tunevault://lastfm` deep link → session key; paste-session also supported),
+  `cookievault://lastfm` deep link → session key; paste-session also supported),
   ListenBrainz token (validated live), each with copy buttons. Spotify/Discord
   fields reserved in the model, not v1 flows.
 - **Home-screen widget (Glance):** per-widget account picker at placement time;

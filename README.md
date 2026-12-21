@@ -1,8 +1,8 @@
-# TuneVault
+# Cookie Vault
 
 **One sign-in per account. One tap to copy everywhere.**
 
-TuneVault is a small, fast Android helper for people who use open-source YouTube
+Cookie Vault is a small, fast Android helper for people who use open-source YouTube
 Music clients (Metrolist, Prism, BitChord, LastWave, …). It signs you in to
 YouTube Music once per Google account, stores each session encrypted on your
 phone, and copies the exact login token those clients expect — plus your
@@ -28,7 +28,7 @@ a WebView Google sign-in, the resulting `SAPISID`-family cookie, a SAPISIDHASH
 
 Copying that blob, your raw `Cookie:` header, or individual fields by hand —
 per account, per client, every time a cookie rotates — is the painful part.
-TuneVault makes it one tap, and keeps a home-screen widget bound to one account
+Cookie Vault makes it one tap, and keeps a home-screen widget bound to one account
 that copies its token on tap.
 
 ## Features
@@ -76,14 +76,14 @@ Requires JDK 17+ and Android SDK 34. Tested with JDK 21 / SDK 34.
 
 Full research synthesis (Prism, Metrolist + org, LastWave, BitChord, Innertube
 auth, PO tokens, scrobbler flows, widget precedents) lives in
-[`docs/superpowers/specs/2026-12-19-tunevault-design.md`](docs/superpowers/specs/2026-12-19-tunevault-design.md).
+[`docs/superpowers/specs/2026-12-19-cookievault-design.md`](docs/superpowers/specs/2026-12-19-cookievault-design.md).
 
 ## Honest limits
 
 - Google can rotate or revoke a session at any time (new device/IP, risk checks).
 - Embedded-WebView Google sign-in is sometimes blocked; paste-a-token always works.
 - Sideload/personal use only. Using third-party YTM clients may violate YouTube's
-  Terms of Service; TuneVault is a credential utility, not a player.
+  Terms of Service; Cookie Vault is a credential utility, not a player.
 
 ## License
 
