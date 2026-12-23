@@ -13,6 +13,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,6 +42,14 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.KeyboardArrowRight
+import com.cookievault.app.net.SyncCrypto
+import com.cookievault.app.net.SyncOffer
+import com.cookievault.app.net.SyncServer
+import com.cookievault.app.net.TunnelClient
+import java.net.HttpURLConnection
+import java.net.URL
+import org.json.JSONArray
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Surface
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -81,6 +90,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -104,6 +114,7 @@ import com.cookievault.app.net.AccountValidator
 import com.cookievault.app.net.Scrobblers
 import com.cookievault.app.net.SpotifyAuth
 import androidx.compose.foundation.Image
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import com.cookievault.app.ui.CapturedSession
@@ -198,6 +209,7 @@ sealed interface Sheet {
     data object SettingsAppearance : Sheet
     data object SettingsBehaviour : Sheet
     data object SettingsSharing : Sheet
+    data object Sync : Sheet
     data class Detail(val accountId: String) : Sheet
     data object AddMethod : Sheet
     data object AddWeb : Sheet
@@ -613,7 +625,7 @@ private fun CookieVaultRoot(
     ) {
         sheet = when (sheet) {
             Sheet.AddPaste -> Sheet.AddMethod
-            Sheet.SettingsAppearance, Sheet.SettingsBehaviour, Sheet.SettingsSharing -> Sheet.Settings
+            Sheet.SettingsAppearance, Sheet.SettingsBehaviour, Sheet.SettingsSharing, Sheet.Sync -> Sheet.Settings
             else -> Sheet.Accounts
         }
     }
@@ -758,6 +770,25 @@ private fun CookieVaultRoot(
                 Sheet.SettingsSharing -> SharingSettingsPage(
                     appearance = appearance,
                     onAppearanceChange = onAppearanceChange,
+                    onBack = { sheet = Sheet.Settings },
+                )
+                Sheet.Sync -> SyncSettingsPage(
+                    accountsJson = {
+                        JSONArray().apply { vaultState.accounts.forEach { put(it.toJson()) } }.toString()
+                    },
+                    onReceived = { json ->
+                        runCatching {
+                            val arr = JSONArray(json)
+                            var n = 0
+                            for (i in 0 until arr.length()) {
+                                val acc = GoogleAccount.fromJson(arr.getJSONObject(i))
+                                upsert(acc)
+                                validate(acc)
+                                n++
+                            }
+                            showIsland("Synced $n account(s)")
+                        }
+                    },
                     onBack = { sheet = Sheet.Settings },
                 )
             }
@@ -1695,6 +1726,56 @@ private fun KeysScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChoiceSettingRow(
+    title: String,
+    value: String,
+    options: List<String>,
+    selected: String,
+    onSelect: (String) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f))
+            .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(20.dp))
+            .clickable { open = true }
+            .padding(horizontal = 16.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.width(4.dp))
+        Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+    }
+    if (open) {
+        ModalBottomSheet(
+            onDismissRequest = { open = false },
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        ) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(12.dp))
+                options.forEach { option ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                            .background(if (option == selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                            .clickable { onSelect(option); open = false }
+                            .padding(horizontal = 14.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(option, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (option == selected) Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                }
+                Spacer(Modifier.height(20.dp))
+            }
+        }
+    }
+}
+
 @Composable
 private fun SettingsNavRow(
     title: String,
@@ -1704,10 +1785,9 @@ private fun SettingsNavRow(
     onClick: () -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainer)
+        Modifier.fillMaxWidth()
             .clickable { onClick() }
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 18.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -1767,6 +1847,12 @@ private fun SettingsScreen(
             Sheet.Keys,
         ),
         Entry(
+            "Sync devices", "QR \u00b7 Wi-Fi / free tunnel",
+            Color(0xFF0F766E), Icons.Filled.Share,
+            "sync transfer qr tunnel wifi send receive other phone localhost serveo",
+            Sheet.Sync,
+        ),
+        Entry(
             "Sharing & looks", if (savedCount == 0) "Share codes, saved looks, reset" else "$savedCount saved look${if (savedCount == 1) "" else "s"}",
             MaterialTheme.colorScheme.secondaryContainer, Icons.Filled.Share,
             "share look code import saved reset copy paste community",
@@ -1780,13 +1866,14 @@ private fun SettingsScreen(
             value = query, onValueChange = { query = it },
             label = { Text("Search settings", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             placeholder = { Text("accent, minimise, look code\u2026", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth(), singleLine = true, shape = CircleShape,
         )
         Spacer(Modifier.height(16.dp))
         // Live preview: this mini card uses the theme being edited.
         Card(
             shape = RoundedCornerShape(28.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f)),
+            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Box(
@@ -1827,10 +1914,24 @@ private fun SettingsScreen(
         val visible = if (q.isBlank()) entries else entries.filter { (it.title + " " + it.keywords).lowercase().contains(q) }
         if (visible.isEmpty()) {
             Text("Nothing matches \u201c$query\u201d.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        visible.forEach { e ->
-            SettingsNavRow(e.title, e.value, e.tile, e.icon) { onOpen(e.sheet) }
-            Spacer(Modifier.height(10.dp))
+        } else {
+            Box(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f))
+                    .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(28.dp)),
+            ) {
+                Column {
+                    visible.forEachIndexed { idx, e ->
+                        SettingsNavRow(e.title, e.value, e.tile, e.icon) { onOpen(e.sheet) }
+                        if (idx < visible.lastIndex) {
+                            androidx.compose.material3.HorizontalDivider(
+                                modifier = Modifier.padding(start = 72.dp),
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                            )
+                        }
+                    }
+                }
+            }
         }
         Spacer(Modifier.height(110.dp))
     }
@@ -1867,7 +1968,8 @@ private fun AppearanceSettingsPage(
                             appearance.cardStyle == preset.cardStyle && appearance.accentHex == preset.accentHex,
                         onClick = { onAppearanceChange(preset) },
                         label = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 44.dp),
                     )
                 }
                 repeat(2 - rowLooks.size) { Spacer(Modifier.weight(1f)) }
@@ -1875,21 +1977,15 @@ private fun AppearanceSettingsPage(
             Spacer(Modifier.height(8.dp))
         }
         Spacer(Modifier.height(10.dp))
-        Text("Theme", style = MaterialTheme.typography.titleSmall)
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for ((value, label) in listOf("system" to "System", "light" to "Light", "dark" to "Dark")) {
-                FilterChip(
-                    selected = appearance.themeMode == value,
-                    onClick = { onAppearanceChange(appearance.copy(themeMode = value)) },
-                    label = { Text(label) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
+        ChoiceSettingRow(
+            title = "Theme",
+            value = mapOf("system" to "System", "light" to "Light", "dark" to "Dark")[appearance.themeMode] ?: "System",
+            options = listOf("System", "Light", "Dark"),
+            selected = mapOf("system" to "System", "light" to "Light", "dark" to "Dark")[appearance.themeMode] ?: "System",
+            onSelect = { label -> onAppearanceChange(appearance.copy(themeMode = mapOf("System" to "system", "Light" to "light", "Dark" to "dark")[label] ?: "system")) },
+        )
         Spacer(Modifier.height(16.dp))
-        Spacer(Modifier.height(16.dp))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f)).border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(20.dp)).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Day & night auto", style = MaterialTheme.typography.titleSmall)
                 Text("Light by day (07:00-19:00), dark by night \u2014 overrides Theme above", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -1897,65 +1993,45 @@ private fun AppearanceSettingsPage(
             androidx.compose.material3.Switch(checked = appearance.dayNight, onCheckedChange = { onAppearanceChange(appearance.copy(dayNight = it)) })
         }
         Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f)).border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(20.dp)).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Dynamic colour", style = MaterialTheme.typography.titleSmall)
                 Text("Follow your wallpaper, or use Cookie Vault's fixed scheme with the accent below", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             androidx.compose.material3.Switch(checked = appearance.dynamicColor, onCheckedChange = { onAppearanceChange(appearance.copy(dynamicColor = it)) })
         }
-        Text("Font size", style = MaterialTheme.typography.titleSmall)
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for ((value, label) in listOf("S" to "Small", "M" to "Medium", "L" to "Large")) {
-                FilterChip(
-                    selected = appearance.fontSize == value,
-                    onClick = { onAppearanceChange(appearance.copy(fontSize = value)) },
-                    label = { Text(label) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-        Spacer(Modifier.height(16.dp))
-        Text("Corners", style = MaterialTheme.typography.titleSmall)
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (value in listOf("Compact", "Rounded", "Extra round")) {
-                FilterChip(
-                    selected = appearance.corners == value,
-                    onClick = { onAppearanceChange(appearance.copy(corners = value)) },
-                    label = { Text(value, maxLines = 1) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-        Spacer(Modifier.height(16.dp))
-        Text("Font family", style = MaterialTheme.typography.titleSmall)
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (value in listOf("System", "Manrope", "Outfit")) {
-                FilterChip(
-                    selected = appearance.fontFamily == value,
-                    onClick = { onAppearanceChange(appearance.copy(fontFamily = value)) },
-                    label = { Text(value, maxLines = 1) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-        Spacer(Modifier.height(16.dp))
-        Text("Density", style = MaterialTheme.typography.titleSmall)
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (value in listOf("Compact", "Standard", "Roomy")) {
-                FilterChip(
-                    selected = appearance.density == value,
-                    onClick = { onAppearanceChange(appearance.copy(density = value)) },
-                    label = { Text(value, maxLines = 1) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-        Spacer(Modifier.height(16.dp))
+        ChoiceSettingRow(
+            title = "Font size",
+            value = mapOf("S" to "Small", "M" to "Medium", "L" to "Large")[appearance.fontSize] ?: "Medium",
+            options = listOf("Small", "Medium", "Large"),
+            selected = mapOf("S" to "Small", "M" to "Medium", "L" to "Large")[appearance.fontSize] ?: "Medium",
+            onSelect = { label -> onAppearanceChange(appearance.copy(fontSize = mapOf("Small" to "S", "Medium" to "M", "Large" to "L")[label] ?: "M")) },
+        )
+        Spacer(Modifier.height(12.dp))
+        ChoiceSettingRow(
+            title = "Corners",
+            value = appearance.corners,
+            options = listOf("Compact", "Rounded", "Extra round"),
+            selected = appearance.corners,
+            onSelect = { onAppearanceChange(appearance.copy(corners = it)) },
+        )
+        Spacer(Modifier.height(12.dp))
+        ChoiceSettingRow(
+            title = "Font family",
+            value = appearance.fontFamily,
+            options = listOf("System", "Manrope", "Outfit"),
+            selected = appearance.fontFamily,
+            onSelect = { onAppearanceChange(appearance.copy(fontFamily = it)) },
+        )
+        Spacer(Modifier.height(12.dp))
+        ChoiceSettingRow(
+            title = "Density",
+            value = appearance.density,
+            options = listOf("Compact", "Standard", "Roomy"),
+            selected = appearance.density,
+            onSelect = { onAppearanceChange(appearance.copy(density = it)) },
+        )
+        Spacer(Modifier.height(12.dp))
         Text("Accent color", style = MaterialTheme.typography.titleSmall)
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1996,7 +2072,7 @@ private fun AppearanceSettingsPage(
             ) { Text("Apply", maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         Spacer(Modifier.height(14.dp))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f)).border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(20.dp)).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Pure black (AMOLED)", style = MaterialTheme.typography.titleSmall)
                 Text("True-black surfaces in dark theme", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -2004,52 +2080,340 @@ private fun AppearanceSettingsPage(
             androidx.compose.material3.Switch(checked = appearance.pureBlack, onCheckedChange = { onAppearanceChange(appearance.copy(pureBlack = it)) })
         }
         Spacer(Modifier.height(16.dp))
-        Text("Account cards", style = MaterialTheme.typography.titleSmall)
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (value in listOf("Flat", "Gradient", "Glass")) {
-                FilterChip(
-                    selected = appearance.cardStyle == value,
-                    onClick = { onAppearanceChange(appearance.copy(cardStyle = value)) },
-                    label = { Text(value, maxLines = 1) },
-                    modifier = Modifier.weight(1f),
-                )
+        ChoiceSettingRow(
+            title = "Account cards",
+            value = appearance.cardStyle,
+            options = listOf("Flat", "Gradient", "Glass"),
+            selected = appearance.cardStyle,
+            onSelect = { onAppearanceChange(appearance.copy(cardStyle = it)) },
+        )
+        Spacer(Modifier.height(12.dp))
+        ChoiceSettingRow(
+            title = "App icon",
+            value = appearance.iconVariant,
+            options = listOf("Sunset", "Violet", "Mono"),
+            selected = appearance.iconVariant,
+            onSelect = { onAppearanceChange(appearance.copy(iconVariant = it)) },
+        )
+        Spacer(Modifier.height(12.dp))
+        ChoiceSettingRow(
+            title = "Look",
+            value = appearance.look,
+            options = Looks.names,
+            selected = appearance.look,
+            onSelect = { onAppearanceChange(appearance.copy(look = it)) },
+        )
+        Spacer(Modifier.height(110.dp))
+    }
+}
+
+
+
+/** CameraX preview + ML Kit QR decoding, tailored to the sync sheet (own UI, no library screens). */
+@OptIn(androidx.camera.core.ExperimentalGetImage::class)
+@Composable
+private fun QrScannerView(modifier: Modifier = Modifier, onQr: (String) -> Unit) {
+    val context = LocalContext.current
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    val previewView = remember { androidx.camera.view.PreviewView(context) }
+    var handled by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) {
+        val providerFuture = androidx.camera.lifecycle.ProcessCameraProvider.getInstance(context)
+        providerFuture.addListener({
+            val provider = providerFuture.get()
+            val preview = androidx.camera.core.Preview.Builder().build().also {
+                it.setSurfaceProvider(previewView.surfaceProvider)
             }
-        }
-        Spacer(Modifier.height(16.dp))
-        Text("App icon", style = MaterialTheme.typography.titleSmall)
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (value in listOf("Sunset", "Violet", "Mono")) {
-                FilterChip(
-                    selected = appearance.iconVariant == value,
-                    onClick = { onAppearanceChange(appearance.copy(iconVariant = value)) },
-                    label = { Text(value, maxLines = 1) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-        Spacer(Modifier.height(16.dp))
-        Text("Look", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(4.dp))
-        Text("Prism-style color personalities over Material You dynamic color.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(10.dp))
-        Looks.names.chunked(3).forEach { rowNames ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                rowNames.forEach { name ->
-                    FilterChip(
-                        selected = appearance.look == name,
-                        onClick = { onAppearanceChange(appearance.copy(look = name)) },
-                        label = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        modifier = Modifier.weight(1f),
-                    )
+            val analysis = androidx.camera.core.ImageAnalysis.Builder()
+                .setBackpressureStrategy(androidx.camera.core.ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .build()
+            val scanner = com.google.mlkit.vision.barcode.BarcodeScanning.getClient(
+                com.google.mlkit.vision.barcode.BarcodeScannerOptions.Builder()
+                    .setBarcodeFormats(com.google.mlkit.vision.barcode.common.Barcode.FORMAT_QR_CODE)
+                    .build(),
+            )
+            analysis.setAnalyzer(
+                java.util.concurrent.Executors.newSingleThreadExecutor(),
+            ) { proxy ->
+                val media = proxy.image
+                if (media != null && !handled) {
+                    val image = com.google.mlkit.vision.common.InputImage.fromMediaImage(media, proxy.imageInfo.rotationDegrees)
+                    scanner.process(image)
+                        .addOnSuccessListener { barcodes ->
+                            val raw = barcodes.firstOrNull()?.rawValue
+                            if (raw != null && !handled) {
+                                handled = true
+                                onQr(raw)
+                            }
+                        }
+                        .addOnCompleteListener { proxy.close() }
+                } else {
+                    proxy.close()
                 }
-                repeat(3 - rowNames.size) { Spacer(Modifier.weight(1f)) }
             }
-            Spacer(Modifier.height(8.dp))
+            runCatching {
+                provider.unbindAll()
+                provider.bindToLifecycle(
+                    lifecycleOwner,
+                    androidx.camera.core.CameraSelector.DEFAULT_BACK_CAMERA,
+                    preview,
+                    analysis,
+                )
+            }
+        }, androidx.core.content.ContextCompat.getMainExecutor(context))
+        onDispose {
+            runCatching { providerFuture.get().unbindAll() }
         }
-        Text("Current: ${appearance.look}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(20.dp))
+    }
+    AndroidView(factory = { previewView }, modifier = modifier)
+}
+
+@Composable
+private fun SyncSettingsPage(
+    accountsJson: () -> String,
+    onReceived: (String) -> Unit,
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var server by remember { mutableStateOf<SyncServer?>(null) }
+    var tunnel by remember { mutableStateOf<TunnelClient?>(null) }
+    var offer by remember { mutableStateOf<SyncOffer?>(null) }
+    var status by remember { mutableStateOf("The other phone scans your QR. Nothing leaves this phone until you tap Start sending.") }
+    var sending by remember { mutableStateOf(false) }
+    var receiveStatus by remember { mutableStateOf("") }
+    var manualCode by remember { mutableStateOf("") }
+
+    fun stopAll() {
+        runCatching { tunnel?.stop() }
+        runCatching { server?.stop() }
+        tunnel = null
+        server = null
+        offer = null
+        sending = false
+    }
+    DisposableEffect(Unit) { onDispose { stopAll() } }
+
+    fun receive(off: SyncOffer) {
+        receiveStatus = "Fetching from the other phone…"
+        scope.launch(Dispatchers.IO) {
+            val ciphertext = listOfNotNull(off.url, off.lan).firstNotNullOfOrNull { u ->
+                runCatching {
+                    val conn = (URL(u).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 10_000
+                        readTimeout = 10_000
+                    }
+                    if (conn.responseCode == 200) conn.inputStream.bufferedReader().use { it.readText() } else null
+                }.getOrNull()
+            }
+            if (ciphertext == null) {
+                withContext(Dispatchers.Main) {
+                    receiveStatus = "Couldn't reach the other phone — the tunnel may have expired, or the phones are on different networks. Ask them to tap Start sending again."
+                }
+                return@launch
+            }
+            val plain = runCatching { SyncCrypto.decrypt(ciphertext, SyncCrypto.decodeKey(off.key)) }.getOrNull()
+            withContext(Dispatchers.Main) {
+                if (plain == null) {
+                    receiveStatus = "That QR doesn't match this phone's key. Scan again from the sending phone."
+                } else {
+                    onReceived(plain)
+                    receiveStatus = "Received. Accounts were added and are validating."
+                }
+            }
+        }
+    }
+
+    var showScanner by remember { mutableStateOf(false) }
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) showScanner = true
+        else receiveStatus = "Camera permission denied — you can paste the sync code instead."
+    }
+    if (showScanner) {
+        androidx.compose.ui.window.Dialog(onDismissRequest = { showScanner = false }) {
+            Box(
+                Modifier.fillMaxWidth().height(420.dp).clip(RoundedCornerShape(24.dp))
+                    .background(Color.Black),
+            ) {
+                QrScannerView(
+                    modifier = Modifier.fillMaxSize(),
+                    onQr = { text ->
+                        showScanner = false
+                        val off = SyncOffer.fromQrText(text)
+                        if (off != null) receive(off)
+                        else receiveStatus = "That QR isn't a Cookie Vault sync code."
+                    },
+                )
+                Text(
+                    "Scan the sending phone's QR",
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(16.dp),
+                )
+            }
+        }
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
+        TextButton(onClick = onBack) { Text("← Settings", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        Text("Sync devices", style = MaterialTheme.typography.headlineSmall)
+        Spacer(Modifier.height(16.dp))
+        Box(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f))
+                .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(28.dp))
+                .padding(18.dp),
+        ) {
+            Column {
+                Text("Send to another phone", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Starts a private local server and a free internet tunnel (localhost.run). Your accounts are encrypted with a one-time key inside the QR — the tunnel only ever sees ciphertext.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(12.dp))
+                val currentOffer = offer
+                if (currentOffer == null) {
+                    Button(
+                        onClick = {
+                            sending = true
+                            status = "Encrypting vault and starting server…"
+                            scope.launch(Dispatchers.IO) {
+                                val key = SyncCrypto.newKey()
+                                val payload = SyncCrypto.encrypt(accountsJson(), key)
+                                val id = java.util.UUID.randomUUID().toString().take(8)
+                                val srv = SyncServer(id, payload)
+                                srv.start()
+                                withContext(Dispatchers.Main) { server = srv }
+                                val port = srv.listeningPort
+                                val lanIp = srv.lanAddress()
+                                withContext(Dispatchers.Main) { status = "Server up. Finding a free tunnel (about 10s)…" }
+                                val tun = TunnelClient(port)
+                                val tunnelUrl = runCatching { tun.start() }.getOrNull()
+                                val off = SyncOffer(
+                                    url = tunnelUrl?.let { it.trimEnd('/') + "/s/$id" },
+                                    lan = lanIp?.let { "http://$it:$port/s/$id" },
+                                    key = SyncCrypto.encodeKey(key),
+                                )
+                                withContext(Dispatchers.Main) {
+                                    if (tunnelUrl != null) tunnel = tun else tun.stop()
+                                    offer = off
+                                    status = if (tunnelUrl != null) {
+                                        "Tunnel up — works on any network, even different Wi-Fi."
+                                    } else {
+                                        "No tunnel right now — works on the same Wi-Fi only."
+                                    }
+                                }
+                                delay(10 * 60_000)
+                                withContext(Dispatchers.Main) {
+                                    if (offer == off) {
+                                        stopAll()
+                                        status = "Expired after 10 minutes. Tap Start sending to share again."
+                                    }
+                                }
+                            }
+                        },
+                        enabled = !sending,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                        shape = RoundedCornerShape(18.dp),
+                    ) { Text(if (sending) "Starting…" else "Start sending", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                } else {
+                    val qrText = currentOffer.toQrText()
+                    val bitmap = remember(qrText) {
+                        runCatching {
+                            val matrix = com.google.zxing.qrcode.QRCodeWriter()
+                                .encode(qrText, com.google.zxing.BarcodeFormat.QR_CODE, 640, 640)
+                            val bmp = android.graphics.Bitmap.createBitmap(640, 640, android.graphics.Bitmap.Config.ARGB_8888)
+                            for (x in 0 until 640) for (y in 0 until 640) {
+                                bmp.setPixel(x, y, if (matrix[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+                            }
+                            bmp
+                        }.getOrNull()
+                    }
+                    Box(Modifier.align(Alignment.CenterHorizontally).clip(RoundedCornerShape(20.dp)).background(Color.White).padding(12.dp)) {
+                        if (bitmap != null) {
+                            Image(bitmap.asImageBitmap(), contentDescription = "Sync QR code", modifier = Modifier.size(220.dp))
+                        } else {
+                            Text("QR too large to draw — use the code below.", color = Color.Black)
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    currentOffer.url?.let {
+                        Text("Internet: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    currentOffer.lan?.let {
+                        Text("This Wi-Fi: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedButton(
+                        onClick = { stopAll(); status = "Stopped. The link no longer works." },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(18.dp),
+                    ) { Text("Stop sending", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Box(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f))
+                .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(28.dp))
+                .padding(18.dp),
+        ) {
+            Column {
+                Text("Receive on this phone", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Scan the QR on the sending phone. Accounts arrive encrypted and are validated as usual — nothing is overwritten silently.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(12.dp))
+                Button(
+                    onClick = {
+                        if (context.checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                            showScanner = true
+                        } else {
+                            cameraPermission.launch(android.Manifest.permission.CAMERA)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                    shape = RoundedCornerShape(18.dp),
+                ) { Text("Scan QR code", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                Spacer(Modifier.height(14.dp))
+                Text("— or paste a sync code —", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = manualCode, onValueChange = { manualCode = it },
+                    label = { Text("Sync code", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp),
+                    shape = RoundedCornerShape(16.dp),
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = {
+                        val off = SyncOffer.fromQrText(manualCode)
+                        if (off != null) receive(off)
+                        else receiveStatus = "That doesn't look like a Cookie Vault sync code."
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(18.dp),
+                ) { Text("Receive from code", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                if (receiveStatus.isNotBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(receiveStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(
+            "Sync uses a free public tunnel (localhost.run) only to carry ciphertext encrypted with the key in the QR. Links expire after 10 minutes or when you tap Stop; the tunnel operator cannot read your accounts.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Spacer(Modifier.height(110.dp))
     }
 }
@@ -2067,28 +2431,24 @@ private fun BehaviourSettingsPage(
         TextButton(onClick = onBack) { Text("\u2190 Settings", maxLines = 1, overflow = TextOverflow.Ellipsis) }
         Text("Behaviour & reliability", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(16.dp))
-        Text("Clipboard auto-clear", style = MaterialTheme.typography.titleSmall)
-        Spacer(Modifier.height(8.dp))
         var clearSecs by remember { mutableStateOf(clipboardClearSeconds(context)) }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for ((secs, label) in listOf(30 to "30s", 60 to "60s", 120 to "2m", 0 to "Never")) {
-                FilterChip(
-                    selected = clearSecs == secs,
-                    onClick = {
-                        clearSecs = secs
-                        context.getSharedPreferences("ui_prefs", android.content.Context.MODE_PRIVATE)
-                            .edit().putInt("clip_clear_seconds", secs).apply()
-                    },
-                    label = { Text(label) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
+        ChoiceSettingRow(
+            title = "Clipboard auto-clear",
+            value = mapOf(30 to "30s", 60 to "60s", 120 to "2m", 0 to "Never")[clearSecs] ?: "60s",
+            options = listOf("30s", "60s", "2m", "Never"),
+            selected = mapOf(30 to "30s", 60 to "60s", 120 to "2m", 0 to "Never")[clearSecs] ?: "60s",
+            onSelect = { label ->
+                val secs = mapOf("30s" to 30, "60s" to 60, "2m" to 120, "Never" to 0)[label] ?: 60
+                clearSecs = secs
+                context.getSharedPreferences("ui_prefs", android.content.Context.MODE_PRIVATE)
+                    .edit().putInt("clip_clear_seconds", secs).apply()
+            },
+        )
         Spacer(Modifier.height(14.dp))
         var hapticsOn by remember {
             mutableStateOf(context.getSharedPreferences("ui_prefs", android.content.Context.MODE_PRIVATE).getBoolean("haptics", true))
         }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f)).border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(20.dp)).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Haptic feedback", style = MaterialTheme.typography.titleSmall)
                 Text("Vibrate on copy actions", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -2106,7 +2466,7 @@ private fun BehaviourSettingsPage(
         var minimizeOnCopy by remember {
             mutableStateOf(context.getSharedPreferences("ui_prefs", android.content.Context.MODE_PRIVATE).getBoolean("minimize_on_copy", false))
         }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f)).border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(20.dp)).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Minimise on copy", style = MaterialTheme.typography.titleSmall)
                 Text("After copying a token or code, jump to the home screen so you can paste into your player", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -2121,20 +2481,15 @@ private fun BehaviourSettingsPage(
             )
         }
         Spacer(Modifier.height(16.dp))
-        Text("Navigation bar", style = MaterialTheme.typography.titleSmall)
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for ((value, label) in listOf("Floating" to "Echo pill", "Docked" to "Docked bar")) {
-                FilterChip(
-                    selected = appearance.navStyle == value,
-                    onClick = { onAppearanceChange(appearance.copy(navStyle = value)) },
-                    label = { Text(label, maxLines = 1) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
+        ChoiceSettingRow(
+            title = "Navigation bar",
+            value = mapOf("Floating" to "Echo pill", "Docked" to "Docked bar")[appearance.navStyle] ?: "Echo pill",
+            options = listOf("Echo pill", "Docked bar"),
+            selected = mapOf("Floating" to "Echo pill", "Docked" to "Docked bar")[appearance.navStyle] ?: "Echo pill",
+            onSelect = { label -> onAppearanceChange(appearance.copy(navStyle = mapOf("Echo pill" to "Floating", "Docked bar" to "Docked")[label] ?: "Floating")) },
+        )
         Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f)).border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(20.dp)).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Slim bar (icons only)", style = MaterialTheme.typography.titleSmall)
                 Text("Docked bar only", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -2145,7 +2500,7 @@ private fun BehaviourSettingsPage(
             )
         }
         Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f)).border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(20.dp)).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Island over other apps", style = MaterialTheme.typography.titleSmall)
                 Text("Floating pill on copy/validate, Origin-Island style. Needs overlay permission.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -2165,7 +2520,7 @@ private fun BehaviourSettingsPage(
             )
         }
         Spacer(Modifier.height(14.dp))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f)).border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(20.dp)).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Reduce motion", style = MaterialTheme.typography.titleSmall)
                 Text("Fade-only transitions, no sliding", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

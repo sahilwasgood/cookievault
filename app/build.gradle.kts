@@ -29,8 +29,8 @@ android {
         applicationId = "com.cookievault.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 21
-        versionName = "0.10.4"
+        versionCode = 23
+        versionName = "0.12.0"
     }
 
     buildTypes {
@@ -80,6 +80,12 @@ dependencies {
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
     implementation("com.google.zxing:core:3.5.3")
+    implementation("androidx.camera:camera-camera2:1.3.4")
+    implementation("androidx.camera:camera-lifecycle:1.3.4")
+    implementation("androidx.camera:camera-view:1.3.4")
+    implementation("com.google.mlkit:barcode-scanning:17.3.0")
+    implementation("org.nanohttpd:nanohttpd:2.3.1")
+    implementation("com.github.mwiede:jsch:0.2.21")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")

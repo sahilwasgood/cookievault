@@ -12,7 +12,7 @@ import android.content.pm.PackageManager
  */
 data class AppearanceState(
     val look: String = "Dynamic",
-    val themeMode: String = "system", // system | light | dark
+    val themeMode: String = "dark", // system | light | dark (dark-first, Prism-style glass)
     val fontFamily: String = "Manrope", // System | Manrope | Outfit
     val fontSize: String = "M", // S | M | L
     val corners: String = "Rounded", // Compact | Rounded | Extra round
@@ -82,7 +82,7 @@ data class AppearanceState(
             val p = context.getSharedPreferences("ui_prefs", Context.MODE_PRIVATE)
             return AppearanceState(
                 look = p.getString("look", "Dynamic") ?: "Dynamic",
-                themeMode = p.getString("theme_mode", "system") ?: "system",
+                themeMode = p.getString("theme_mode", "dark") ?: "system",
                 fontFamily = p.getString("font_family", "Manrope") ?: "Manrope",
                 fontSize = p.getString("font_size", "M") ?: "M",
                 corners = p.getString("corners", "Rounded") ?: "Rounded",
