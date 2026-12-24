@@ -1,14 +1,6 @@
 package com.cookievault.app.net
 
 import android.util.Base64
-import com.jcraft.jsch.ChannelExec
-import com.jcraft.jsch.JSch
-import com.jcraft.jsch.Session
-import com.jcraft.jsch.UserInfo
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.io.PipedInputStream
-import java.io.PipedOutputStream
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.security.SecureRandom
@@ -53,12 +45,15 @@ object SyncCrypto {
     }
 }
 
-data class SyncOffer(val url: String?, val lan: String?, val key: String) {
+data class SyncOffer(val url: String?, val lan: String?, val key: String, val mode: String = "wifi", val relay: String? = null) {
     fun toQrText(): String = JSONObject().apply {
         put("v", 1)
         if (url != null) put("url", url)
+        if (relay != null) put("relay", relay)
+        if (relay != null) put("relay", relay)
         if (lan != null) put("lan", lan)
         put("key", key)
+        put("mode", mode)
     }.toString()
 
     companion object {
@@ -67,7 +62,8 @@ data class SyncOffer(val url: String?, val lan: String?, val key: String) {
             val url = o.optString("url").ifBlank { null }
             val lan = o.optString("lan").ifBlank { null }
             val key = o.optString("key")
-            if (key.isBlank() || (url == null && lan == null)) null else SyncOffer(url, lan, key)
+            val relay = o.optString("relay").ifBlank { null }
+            if (key.isBlank() || (url == null && lan == null && relay == null)) null else SyncOffer(url, lan, key, o.optString("mode", "wifi"), relay)
         }.getOrNull()
     }
 }
@@ -92,62 +88,45 @@ class SyncServer(private val pathId: String, private val payload: String) : Nano
     }
 }
 
-/**
- * Free reverse tunnel via localhost.run (`nokey@localhost.run`, no sign-up): the
- * public https://…lhr.life URL is printed to the SSH session's stderr.
- */
-class TunnelClient(private val localPort: Int) {
-    private var session: Session? = null
-    private var channel: ChannelExec? = null
+const val RELAY_BASE = "https://cookievault-relay.pubgnewstatevpn99.workers.dev"
 
-    /** Blocks until the public URL arrives or [timeoutMs] elapses; null on failure. */
-    fun start(timeoutMs: Long = 35_000): String? {
-        val startedAt = System.currentTimeMillis()
-        val jsch = JSch()
-        // localhost.run's "nokey" user accepts any throwaway keypair (no sign-up).
-        runCatching {
-            val kp = com.jcraft.jsch.KeyPair.genKeyPair(jsch, com.jcraft.jsch.KeyPair.RSA, 2048)
-            val priv = java.io.ByteArrayOutputStream()
-            kp.writePrivateKey(priv)
-            jsch.addIdentity("tunnel", priv.toByteArray())
-            kp.dispose()
+/** Publishes/fetches the encrypted payload through the free Cloudflare relay (KV, 1h TTL). */
+object RelayClient {
+    private fun http(method: String, url: String, body: String? = null): String? = runCatching {
+        val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 15_000
+            readTimeout = 15_000
+            if (body != null) {
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            }
         }
-        val s = jsch.getSession("nokey", "localhost.run", 22)
-        s.setConfig("StrictHostKeyChecking", "no")
-        s.setConfig("PreferredAuthentications", "publickey,none,password")
-        s.timeout = 15_000
-        s.setUserInfo(object : UserInfo {
-            override fun getPassword(): String = "nokey"
-            override fun getPassphrase(): String = ""
-            override fun promptYesNo(message: String): Boolean = true
-            override fun promptPassword(message: String): Boolean = true
-            override fun promptPassphrase(message: String): Boolean = true
-            override fun showMessage(message: String) {}
-        })
-        s.connect(15_000)
-        session = s
-        s.setPortForwardingR(80, "127.0.0.1", localPort)
-        val errPipe = PipedInputStream()
-        val errTap = PipedOutputStream(errPipe)
-        val ch = s.openChannel("exec") as ChannelExec
-        ch.setCommand("sleep 3600")
-        ch.setErrStream(errTap)
-        ch.setOutputStream(errTap)
-        ch.connect(10_000)
-        channel = ch
-        val urlPattern = Regex("""https://[a-z0-9][a-z0-9.-]*\.lhr\.life""")
-        val reader = BufferedReader(InputStreamReader(errPipe, Charsets.UTF_8))
-        while (System.currentTimeMillis() - startedAt < timeoutMs) {
-            val line = reader.readLine() ?: break
-            urlPattern.find(line)?.let { return it.value }
-        }
-        return null
+        val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
+        stream?.bufferedReader()?.use { it.readText() }?.takeIf { conn.responseCode in 200..299 }
+    }.getOrNull()
+
+    fun publish(roomId: String, encrypted: String): Boolean {
+        val compressed = java.util.Base64.getEncoder().encodeToString(
+            java.io.ByteArrayOutputStream().also { out ->
+                java.util.zip.GZIPOutputStream(out).use { it.write(encrypted.toByteArray(Charsets.UTF_8)) }
+            }.toByteArray(),
+        )
+        val body = org.json.JSONObject().apply {
+            put("id", roomId)
+            put("payload", compressed)
+        }.toString()
+        return http("POST", "$RELAY_BASE/publish", body) != null
     }
 
-    fun stop() {
-        runCatching { channel?.disconnect() }
-        runCatching { session?.disconnect() }
-        channel = null
-        session = null
+    fun fetch(roomId: String): String? {
+        val text = http("GET", "$RELAY_BASE/fetch?id=$roomId") ?: return null
+        val compressed = runCatching { org.json.JSONObject(text).optString("payload") }.getOrNull()?.takeIf { it.isNotBlank() } ?: return null
+        return runCatching {
+            val raw = java.util.Base64.getDecoder().decode(compressed)
+            java.util.zip.GZIPInputStream(java.io.ByteArrayInputStream(raw)).use { it.readBytes() }
+                .toString(Charsets.UTF_8)
+        }.getOrNull()
     }
 }

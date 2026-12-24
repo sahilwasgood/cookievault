@@ -45,7 +45,6 @@ import androidx.compose.material.icons.filled.KeyboardArrowRight
 import com.cookievault.app.net.SyncCrypto
 import com.cookievault.app.net.SyncOffer
 import com.cookievault.app.net.SyncServer
-import com.cookievault.app.net.TunnelClient
 import java.net.HttpURLConnection
 import java.net.URL
 import org.json.JSONArray
@@ -2300,7 +2299,6 @@ private fun SyncSettingsPage(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var server by remember { mutableStateOf<SyncServer?>(null) }
-    var tunnel by remember { mutableStateOf<TunnelClient?>(null) }
     var offer by remember { mutableStateOf<SyncOffer?>(null) }
     var status by remember { mutableStateOf("The other phone scans your QR. Nothing leaves this phone until you tap Start sending.") }
     var sending by remember { mutableStateOf(false) }
@@ -2308,9 +2306,7 @@ private fun SyncSettingsPage(
     var manualCode by remember { mutableStateOf("") }
 
     fun stopAll() {
-        runCatching { tunnel?.stop() }
         runCatching { server?.stop() }
-        tunnel = null
         server = null
         offer = null
         sending = false
@@ -2320,7 +2316,9 @@ private fun SyncSettingsPage(
     fun receive(off: SyncOffer) {
         receiveStatus = "Fetching from the other phone…"
         scope.launch(Dispatchers.IO) {
-            val ciphertext = listOfNotNull(off.url, off.lan).firstNotNullOfOrNull { u ->
+            val ciphertext = (if (off.mode == "internet" && off.relay != null) {
+                    com.cookievault.app.net.RelayClient.fetch(off.relay)
+                } else null) ?: listOfNotNull(off.url, off.lan).firstNotNullOfOrNull { u ->
                 runCatching {
                     val conn = (URL(u).openConnection() as HttpURLConnection).apply {
                         connectTimeout = 10_000
@@ -2391,7 +2389,7 @@ private fun SyncSettingsPage(
                 Text("Send to another phone", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Starts a private local server and a free internet tunnel (localhost.run). Your accounts are encrypted with a one-time key inside the QR — the tunnel only ever sees ciphertext.",
+                    "Your accounts are encrypted with a one-time key inside the QR — the free relay and the tunnel only ever see ciphertext.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -2400,49 +2398,73 @@ private fun SyncSettingsPage(
                 Spacer(Modifier.height(12.dp))
                 val currentOffer = offer
                 if (currentOffer == null) {
-                    Button(
-                        onClick = {
-                            sending = true
-                            status = "Encrypting vault and starting server…"
-                            scope.launch(Dispatchers.IO) {
-                                val key = SyncCrypto.newKey()
-                                val payload = SyncCrypto.encrypt(accountsJson(), key)
-                                val id = java.util.UUID.randomUUID().toString().take(8)
-                                val srv = SyncServer(id, payload)
-                                srv.start()
-                                withContext(Dispatchers.Main) { server = srv }
-                                val port = srv.listeningPort
-                                val lanIp = srv.lanAddress()
-                                withContext(Dispatchers.Main) { status = "Server up. Finding a free tunnel (about 10s)…" }
-                                val tun = TunnelClient(port)
-                                val tunnelUrl = runCatching { tun.start() }.getOrNull()
-                                val off = SyncOffer(
-                                    url = tunnelUrl?.let { it.trimEnd('/') + "/s/$id" },
-                                    lan = lanIp?.let { "http://$it:$port/s/$id" },
-                                    key = SyncCrypto.encodeKey(key),
-                                )
-                                withContext(Dispatchers.Main) {
-                                    if (tunnelUrl != null) tunnel = tun else tun.stop()
-                                    offer = off
-                                    status = if (tunnelUrl != null) {
-                                        "Tunnel up — works on any network, even different Wi-Fi."
-                                    } else {
-                                        "No tunnel right now — works on the same Wi-Fi only."
-                                    }
-                                }
-                                delay(10 * 60_000)
-                                withContext(Dispatchers.Main) {
-                                    if (offer == off) {
-                                        stopAll()
-                                        status = "Expired after 10 minutes. Tap Start sending to share again."
-                                    }
+                    fun startSending(viaInternet: Boolean) {
+                        sending = true
+                        status = "Encrypting vault and starting server\u2026"
+                        scope.launch(Dispatchers.IO) {
+                            val key = SyncCrypto.newKey()
+                            val payload = SyncCrypto.encrypt(accountsJson(), key)
+                            val id = java.util.UUID.randomUUID().toString().take(8)
+                            val srv = SyncServer(id, payload)
+                            srv.start()
+                            withContext(Dispatchers.Main) { server = srv }
+                            val port = srv.listeningPort
+                            val lanUrl = srv.lanAddress()?.let { "http://$it:$port/s/$id" }
+                            var tunnelUrl: String? = null
+                            var relayRoom: String? = null
+                            var provider: String? = null
+                            if (viaInternet) {
+                                withContext(Dispatchers.Main) { status = "Server up. Publishing to free relay\u2026" }
+                                val room = java.util.UUID.randomUUID().toString()
+                                val ok = runCatching { com.cookievault.app.net.RelayClient.publish(room, payload) }.getOrDefault(false)
+                                if (ok) {
+                                    relayRoom = room
+                                    provider = "Cloudflare relay"
                                 }
                             }
-                        },
+                            val off = SyncOffer(
+                                url = tunnelUrl,
+                                lan = lanUrl,
+                                key = SyncCrypto.encodeKey(key),
+                                mode = if (viaInternet) "internet" else "wifi",
+                                relay = relayRoom,
+                            )
+                            withContext(Dispatchers.Main) {
+                                offer = off
+                                status = when {
+                                    relayRoom != null -> "Internet sync ready via $provider \u2014 works on any network."
+                                    viaInternet -> "Relay unavailable right now \u2014 this QR works on the same Wi-Fi only."
+                                    else -> "Wi-Fi mode \u2014 scan with a phone on this network."
+                                }
+                            }
+                            delay(10 * 60_000)
+                            withContext(Dispatchers.Main) {
+                                if (offer == off) {
+                                    stopAll()
+                                    status = "Expired after 10 minutes. Tap a button above to share again."
+                                }
+                            }
+                        }
+                    }
+                    Button(
+                        onClick = { startSending(true) },
                         enabled = !sending,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                         shape = RoundedCornerShape(18.dp),
-                    ) { Text(if (sending) "Starting…" else "Start sending", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    ) { Text(if (sending) "Starting\u2026" else "Over the internet (free tunnel)", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { startSending(false) },
+                        enabled = !sending,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(18.dp),
+                    ) { Text("Same Wi-Fi only", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Internet works anywhere via a free Cloudflare relay. Wi-Fi is instant and private \u2014 both phones on the same network.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 } else {
                     val qrText = currentOffer.toQrText()
                     val bitmap = remember(qrText) {
@@ -2533,7 +2555,7 @@ private fun SyncSettingsPage(
         }
         Spacer(Modifier.height(14.dp))
         Text(
-            "Sync uses a free public tunnel (localhost.run) only to carry ciphertext encrypted with the key in the QR. Links expire after 10 minutes or when you tap Stop; the tunnel operator cannot read your accounts.",
+            "Internet mode stores ciphertext on a free Cloudflare relay (1 hour TTL) using the key in the QR; Wi-Fi mode serves it from this phone. The relay cannot read your accounts. Links expire after 10 minutes or when you tap Stop.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

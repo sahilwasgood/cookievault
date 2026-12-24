@@ -29,8 +29,16 @@ android {
         applicationId = "com.cookievault.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 23
-        versionName = "0.12.0"
+        versionCode = 24
+        versionName = "0.12.1"
+    }
+
+    // APK filename carries name + version (arch splits make R8 pathological here).
+    applicationVariants.configureEach {
+        outputs.configureEach {
+            val out = this as com.android.build.gradle.internal.api.ApkVariantOutputImpl
+            out.outputFileName = "CookieVault-v$versionName-universal.apk"
+        }
     }
 
     buildTypes {
@@ -85,7 +93,6 @@ dependencies {
     implementation("androidx.camera:camera-view:1.3.4")
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
     implementation("org.nanohttpd:nanohttpd:2.3.1")
-    implementation("com.github.mwiede:jsch:0.2.21")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
