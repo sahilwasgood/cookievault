@@ -20,18 +20,22 @@ import android.widget.TextView
 object IslandOverlay {
 
     private var current: View? = null
+    private var windowManager: WindowManager? = null
     private val handler = Handler(Looper.getMainLooper())
     private val hideRunnable = Runnable { hide() }
 
     fun canDraw(context: Context): Boolean = Settings.canDrawOverlays(context)
 
-    fun show(context: Context, text: String) {
-        if (!canDraw(context)) return
-        val wm = context.getSystemService(WindowManager::class.java) ?: return
+    fun show(context: Context, text: String): Boolean {
+        if (!canDraw(context)) return false
+        // Application context is essential: windows tied to an Activity token are
+        // dropped by several OEMs (iQOO/FuntouchOS especially) when the task backgrounds.
+        val appContext = context.applicationContext
+        val wm = appContext.getSystemService(WindowManager::class.java) ?: return false
         hide()
         val density = context.resources.displayMetrics.density
         fun dp(v: Int) = (v * density).toInt()
-        val pill = TextView(context).apply {
+        val pill = TextView(appContext).apply {
             this.text = text
             setTextColor(0xFFFFFFFF.toInt())
             textSize = 14f
@@ -57,21 +61,21 @@ object IslandOverlay {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             y = dp(36)
         }
-        runCatching { wm.addView(pill, params) }
+        val added = runCatching { wm.addView(pill, params) }.isSuccess
+        if (!added) return false
+        windowManager = wm
         current = pill
         handler.removeCallbacks(hideRunnable)
         handler.postDelayed(hideRunnable, 2600)
+        return true
     }
 
     fun hide() {
         handler.removeCallbacks(hideRunnable)
         current?.let { view ->
-            // Context from the view itself; window manager may already be gone.
-            runCatching {
-                val wm = view.context.getSystemService(WindowManager::class.java)
-                wm?.removeView(view)
-            }
+            runCatching { windowManager?.removeView(view) }
         }
         current = null
+        windowManager = null
     }
 }

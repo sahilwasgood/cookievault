@@ -114,6 +114,8 @@ import com.cookievault.app.net.AccountValidator
 import com.cookievault.app.net.Scrobblers
 import com.cookievault.app.net.SpotifyAuth
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -513,17 +515,27 @@ private fun CookieVaultRoot(
     var sheet by remember { mutableStateOf<Sheet>(Sheet.Accounts) }
     val detectedClient = remember {
         val pm = context.packageManager
-        listOf(
-            "Metrolist" to "com.metrolist.music",
-            "Prism" to "com.prism.music",
-            "LastWave" to "com.lastwave.app",
-            "Echo" to "echo.music.iad1tya",
-            "ArchiveTune" to "moe.rukamori.archivetune",
-            "SimpMusic" to "com.maxrave.simpmusic",
-        ).firstOrNull { (_, pkg) ->
+        fun installed(pkg: String): Boolean =
             runCatching { pm.getPackageInfo(pkg, 0) }.isSuccess ||
-                pm.getLaunchIntentForPackage(pkg) != null
-        }?.first
+                pm.getLaunchIntentForPackage(pkg) != null ||
+                pm.queryIntentActivities(
+                    Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(pkg), 0,
+                ).isNotEmpty()
+        listOf(
+            "Metrolist" to listOf("com.metrolist.music"),
+            "Prism" to listOf("com.prism.music", "com.prism.music.dev"),
+            "LastWave" to listOf("com.lastwave.app"),
+            "Echo" to listOf("echo.music.iad1tya"),
+            "ArchiveTune" to listOf("moe.rukamori.archivetune"),
+            "SimpMusic" to listOf("com.maxrave.simpmusic"),
+            "vivi" to listOf("com.vivi.vivimusic"),
+            "Convx" to listOf("com.convx.music"),
+            "Muzza" to listOf("com.maloy.muzza"),
+            "Flow" to listOf("io.github.aedev.flow"),
+            "BitChord" to listOf("com.music.bitchord"),
+            "Mochy" to listOf("com.mochy.mochymusic"),
+            "InnerTune" to listOf("com.zionhuang.music"),
+        ).firstOrNull { (_, pkgs) -> pkgs.any { installed(it) } }?.first
     }
     var pasteTargetApp by remember { mutableStateOf(detectedClient ?: "Generic") }
     var islandText by remember { mutableStateOf<String?>(null) }
@@ -634,7 +646,11 @@ private fun CookieVaultRoot(
         topBar = {
             if (sheet !is Sheet.AddWeb && sheet !is Sheet.RefreshWeb) {
             TopAppBar(
-                title = { Text("Cookie Vault", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = {
+                    if (sheet is Sheet.Accounts) {
+                        Text("Cookie Vault", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                },
                 actions = {
                     if (sheet is Sheet.Accounts) {
                         TextButton(onClick = { sheet = Sheet.AddMethod }) {
@@ -935,7 +951,7 @@ private fun AccountsScreen(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Box(
-                    Modifier.fillMaxWidth().height(64.dp)
+                    Modifier.fillMaxWidth().height(80.dp)
                         .then(
                             if (cardStyle == "Flat") {
                                 Modifier.background(MaterialTheme.colorScheme.primaryContainer)
@@ -992,7 +1008,7 @@ private fun AccountsScreen(
                         Button(
                             onClick = { onQuickCopy(account) },
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                            shape = RoundedCornerShape(16.dp),
+                            shape = CircleShape,
                         ) { Text(if (detectedClient != null) "Copy for $detectedClient" else "Copy token", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         FilledTonalButton(
                             onClick = { onValidate(account) },
@@ -1017,7 +1033,7 @@ private fun AccountsScreen(
 }
 
 @Composable
-private fun CopyTile(title: String, preview: String, onClick: () -> Unit) {
+private fun CopyTile(title: String, preview: String, flat: Boolean = false, onClick: () -> Unit) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     var copied by remember { mutableStateOf(false) }
@@ -1027,17 +1043,24 @@ private fun CopyTile(title: String, preview: String, onClick: () -> Unit) {
             copied = false
         }
     }
-    Row(
+    val handleClick: () -> Unit = {
+        onClick()
+        copied = true
+        if (context.getSharedPreferences("ui_prefs", android.content.Context.MODE_PRIVATE).getBoolean("haptics", true)) {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
+    }
+    val rowModifier = if (flat) {
+        Modifier.fillMaxWidth().clickable { handleClick() }
+            .padding(horizontal = 18.dp, vertical = 13.dp)
+    } else {
         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
             .background(MaterialTheme.colorScheme.surfaceContainer)
-            .clickable {
-                onClick()
-                copied = true
-                if (context.getSharedPreferences("ui_prefs", android.content.Context.MODE_PRIVATE).getBoolean("haptics", true)) {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                }
-            }
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .clickable { handleClick() }
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+    }
+    Row(
+        rowModifier,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -1105,7 +1128,7 @@ private fun AccountDetailScreen(
                 )
             },
             modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
-            shape = RoundedCornerShape(18.dp),
+            shape = CircleShape,
         ) { Text("Copy full token", maxLines = 1) }
         if (account.profiles.size > 1) {
             Spacer(Modifier.height(18.dp))
@@ -1135,7 +1158,7 @@ private fun AccountDetailScreen(
         FilledTonalButton(
             onClick = { showClients = true },
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-            shape = RoundedCornerShape(18.dp),
+            shape = CircleShape,
         ) {
             Icon(Icons.Filled.Share, contentDescription = null)
             Spacer(Modifier.width(8.dp))
@@ -1148,17 +1171,24 @@ private fun AccountDetailScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(20.dp))
-        Text("Pieces", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(10.dp))
-        CopyTile("Cookie header", account.cookie.take(42) + if (account.cookie.length > 42) "\u2026" else "") { onCopy("Cookie header", account.cookie) }
-        Spacer(Modifier.height(8.dp))
-        CopyTile("SAPISID", CookieParser.sapisid(account.cookie)?.take(18)?.plus("\u2026") ?: "not present") { CookieParser.sapisid(account.cookie)?.let { onCopy("SAPISID", it) } }
-        Spacer(Modifier.height(8.dp))
-        CopyTile("visitorData", account.visitorData.take(24) + if (account.visitorData.length > 24) "\u2026" else "") { onCopy("visitorData", account.visitorData) }
-        Spacer(Modifier.height(8.dp))
-        CopyTile("dataSyncId (active channel)", account.effectiveDataSyncId.ifBlank { "not captured" }) { onCopy("dataSyncId", account.effectiveDataSyncId) }
-        Spacer(Modifier.height(8.dp))
-        CopyTile("authUser", account.authUser) { onCopy("authUser", account.authUser) }
+        Text("Pieces", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
+        Box(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f))
+                .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(24.dp)),
+        ) {
+            Column {
+                CopyTile("Cookie header", account.cookie.take(42) + if (account.cookie.length > 42) "\u2026" else "", flat = true) { onCopy("Cookie header", account.cookie) }
+                GroupDivider()
+                CopyTile("SAPISID", CookieParser.sapisid(account.cookie)?.take(18)?.plus("\u2026") ?: "not present", flat = true) { CookieParser.sapisid(account.cookie)?.let { onCopy("SAPISID", it) } }
+                GroupDivider()
+                CopyTile("visitorData", account.visitorData.take(24) + if (account.visitorData.length > 24) "\u2026" else "", flat = true) { onCopy("visitorData", account.visitorData) }
+                GroupDivider()
+                CopyTile("dataSyncId (active channel)", account.effectiveDataSyncId.ifBlank { "not captured" }, flat = true) { onCopy("dataSyncId", account.effectiveDataSyncId) }
+                GroupDivider()
+                CopyTile("authUser", account.authUser, flat = true) { onCopy("authUser", account.authUser) }
+            }
+        }
         Spacer(Modifier.height(20.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             FilledTonalButton(onClick = { onValidate(account) }, modifier = Modifier.weight(1f)) {
@@ -1221,7 +1251,10 @@ private fun AccountDetailScreen(
                 Spacer(Modifier.height(16.dp))
                 clients.forEach { (label, pkgs, deepLink) ->
                     val installed = remember(label) {
-                        pkgs.any { runCatching { ctx.packageManager.getPackageInfo(it, 0) }.isSuccess }
+                        pkgs.any {
+                            runCatching { ctx.packageManager.getPackageInfo(it, 0) }.isSuccess ||
+                                ctx.packageManager.getLaunchIntentForPackage(it) != null
+                        }
                     }
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
@@ -1726,6 +1759,35 @@ private fun KeysScreen(
     }
 }
 
+@Composable
+private fun SettingsGroupCard(title: String, content: @Composable () -> Unit) {
+    Text(
+        title,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+    Box(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f))
+            .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(24.dp)),
+    ) {
+        Column { content() }
+    }
+    Spacer(Modifier.height(18.dp))
+}
+
+@Composable
+private fun GroupDivider() {
+    androidx.compose.material3.HorizontalDivider(
+        modifier = Modifier.padding(start = 18.dp),
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ChoiceSettingRow(
@@ -1736,12 +1798,21 @@ private fun ChoiceSettingRow(
     onSelect: (String) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        if (pressed) 0.97f else 1f,
+        animationSpec = androidx.compose.animation.core.spring(
+            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+            stiffness = androidx.compose.animation.core.Spring.StiffnessMedium,
+        ),
+        label = "pressScale",
+    )
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f))
-            .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(20.dp))
-            .clickable { open = true }
-            .padding(horizontal = 16.dp, vertical = 13.dp),
+        Modifier.fillMaxWidth()
+            .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
+            .clickable(interactionSource = interaction, indication = null) { open = true }
+            .padding(horizontal = 18.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1784,9 +1855,20 @@ private fun SettingsNavRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     onClick: () -> Unit,
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        if (pressed) 0.97f else 1f,
+        animationSpec = androidx.compose.animation.core.spring(
+            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+            stiffness = androidx.compose.animation.core.Spring.StiffnessMedium,
+        ),
+        label = "pressScale",
+    )
     Row(
         Modifier.fillMaxWidth()
-            .clickable { onClick() }
+            .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
+            .clickable(interactionSource = interaction, indication = null) { onClick() }
             .padding(horizontal = 18.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1943,6 +2025,7 @@ private fun AppearanceSettingsPage(
     onAppearanceChange: (AppearanceState) -> Unit,
     onBack: () -> Unit,
 ) {
+    val context = LocalContext.current
     var hexInput by remember { mutableStateOf(appearance.accentHex) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
         TextButton(onClick = onBack) { Text("\u2190 Settings", maxLines = 1, overflow = TextOverflow.Ellipsis) }
@@ -1961,22 +2044,48 @@ private fun AppearanceSettingsPage(
             "Midnight Pro" to appearance.copy(look = "Midnight", themeMode = "dark", pureBlack = true, fontFamily = "System", corners = "Compact", cardStyle = "Flat", navStyle = "Docked", navSlim = true, accentHex = ""),
         )
         communityLooks.chunked(2).forEach { rowLooks ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 rowLooks.forEach { (name, preset) ->
-                    FilterChip(
-                        selected = appearance.look == preset.look && appearance.themeMode == preset.themeMode &&
-                            appearance.cardStyle == preset.cardStyle && appearance.accentHex == preset.accentHex,
-                        onClick = { onAppearanceChange(preset) },
-                        label = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier.weight(1f).heightIn(min = 44.dp),
-                    )
+                    val isSelected = appearance.look == preset.look && appearance.themeMode == preset.themeMode &&
+                        appearance.cardStyle == preset.cardStyle && appearance.accentHex == preset.accentHex
+                    val thumb = remember(preset.look, preset.accentHex) {
+                        val sch = Looks.scheme(context, preset.look, true, preset.accentHex, preset.pureBlack, preset.dynamicColor)
+                        sch.primary to sch.tertiary
+                    }
+                    Box(
+                        Modifier.weight(1f).height(86.dp).clip(RoundedCornerShape(20.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f))
+                            .border(
+                                if (isSelected) 2.dp else 1.dp,
+                                if (isSelected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                                RoundedCornerShape(20.dp),
+                            )
+                            .clickable { onAppearanceChange(preset) },
+                    ) {
+                        Column {
+                            Box(
+                                Modifier.fillMaxWidth().height(36.dp)
+                                    .background(Brush.horizontalGradient(listOf(thumb.first, thumb.second))),
+                            )
+                            Text(
+                                name,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
                 }
                 repeat(2 - rowLooks.size) { Spacer(Modifier.weight(1f)) }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
         }
         Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(18.dp))
+        SettingsGroupCard("Theme & colours") {
         ChoiceSettingRow(
             title = "Theme",
             value = mapOf("system" to "System", "light" to "Light", "dark" to "Dark")[appearance.themeMode] ?: "System",
@@ -1985,7 +2094,8 @@ private fun AppearanceSettingsPage(
             onSelect = { label -> onAppearanceChange(appearance.copy(themeMode = mapOf("System" to "system", "Light" to "light", "Dark" to "dark")[label] ?: "system")) },
         )
         Spacer(Modifier.height(16.dp))
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f)).border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(20.dp)).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        GroupDivider()
+        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Day & night auto", style = MaterialTheme.typography.titleSmall)
                 Text("Light by day (07:00-19:00), dark by night \u2014 overrides Theme above", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -1993,48 +2103,18 @@ private fun AppearanceSettingsPage(
             androidx.compose.material3.Switch(checked = appearance.dayNight, onCheckedChange = { onAppearanceChange(appearance.copy(dayNight = it)) })
         }
         Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f)).border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(20.dp)).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        GroupDivider()
+        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Dynamic colour", style = MaterialTheme.typography.titleSmall)
                 Text("Follow your wallpaper, or use Cookie Vault's fixed scheme with the accent below", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             androidx.compose.material3.Switch(checked = appearance.dynamicColor, onCheckedChange = { onAppearanceChange(appearance.copy(dynamicColor = it)) })
         }
-        ChoiceSettingRow(
-            title = "Font size",
-            value = mapOf("S" to "Small", "M" to "Medium", "L" to "Large")[appearance.fontSize] ?: "Medium",
-            options = listOf("Small", "Medium", "Large"),
-            selected = mapOf("S" to "Small", "M" to "Medium", "L" to "Large")[appearance.fontSize] ?: "Medium",
-            onSelect = { label -> onAppearanceChange(appearance.copy(fontSize = mapOf("Small" to "S", "Medium" to "M", "Large" to "L")[label] ?: "M")) },
-        )
-        Spacer(Modifier.height(12.dp))
-        ChoiceSettingRow(
-            title = "Corners",
-            value = appearance.corners,
-            options = listOf("Compact", "Rounded", "Extra round"),
-            selected = appearance.corners,
-            onSelect = { onAppearanceChange(appearance.copy(corners = it)) },
-        )
-        Spacer(Modifier.height(12.dp))
-        ChoiceSettingRow(
-            title = "Font family",
-            value = appearance.fontFamily,
-            options = listOf("System", "Manrope", "Outfit"),
-            selected = appearance.fontFamily,
-            onSelect = { onAppearanceChange(appearance.copy(fontFamily = it)) },
-        )
-        Spacer(Modifier.height(12.dp))
-        ChoiceSettingRow(
-            title = "Density",
-            value = appearance.density,
-            options = listOf("Compact", "Standard", "Roomy"),
-            selected = appearance.density,
-            onSelect = { onAppearanceChange(appearance.copy(density = it)) },
-        )
-        Spacer(Modifier.height(12.dp))
-        Text("Accent color", style = MaterialTheme.typography.titleSmall)
+        GroupDivider()
+        Text("Accent color", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 18.dp, top = 12.dp))
         Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) {
             val swatches = listOf(
                 "" to "Auto", "6750A4" to "Violet", "0369A1" to "Ocean", "BE185D" to "Rose",
                 "15803D" to "Forest", "B45309" to "Amber", "0F766E" to "Teal", "1C1B1F" to "Ink",
@@ -2055,7 +2135,7 @@ private fun AppearanceSettingsPage(
             }
         }
         Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 18.dp, end = 18.dp, bottom = 14.dp)) {
             OutlinedTextField(
                 value = hexInput, onValueChange = { hexInput = it },
                 label = { Text("Custom accent hex", maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -2072,7 +2152,8 @@ private fun AppearanceSettingsPage(
             ) { Text("Apply", maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         Spacer(Modifier.height(14.dp))
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f)).border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(20.dp)).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        GroupDivider()
+        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Pure black (AMOLED)", style = MaterialTheme.typography.titleSmall)
                 Text("True-black surfaces in dark theme", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -2080,6 +2161,45 @@ private fun AppearanceSettingsPage(
             androidx.compose.material3.Switch(checked = appearance.pureBlack, onCheckedChange = { onAppearanceChange(appearance.copy(pureBlack = it)) })
         }
         Spacer(Modifier.height(16.dp))
+        }
+        SettingsGroupCard("Text & shape") {
+        ChoiceSettingRow(
+            title = "Font size",
+            value = mapOf("S" to "Small", "M" to "Medium", "L" to "Large")[appearance.fontSize] ?: "Medium",
+            options = listOf("Small", "Medium", "Large"),
+            selected = mapOf("S" to "Small", "M" to "Medium", "L" to "Large")[appearance.fontSize] ?: "Medium",
+            onSelect = { label -> onAppearanceChange(appearance.copy(fontSize = mapOf("Small" to "S", "Medium" to "M", "Large" to "L")[label] ?: "M")) },
+        )
+        Spacer(Modifier.height(12.dp))
+        GroupDivider()
+        ChoiceSettingRow(
+            title = "Font family",
+            value = appearance.fontFamily,
+            options = listOf("System", "Manrope", "Outfit"),
+            selected = appearance.fontFamily,
+            onSelect = { onAppearanceChange(appearance.copy(fontFamily = it)) },
+        )
+        Spacer(Modifier.height(12.dp))
+        GroupDivider()
+        ChoiceSettingRow(
+            title = "Corners",
+            value = appearance.corners,
+            options = listOf("Compact", "Rounded", "Extra round"),
+            selected = appearance.corners,
+            onSelect = { onAppearanceChange(appearance.copy(corners = it)) },
+        )
+        Spacer(Modifier.height(12.dp))
+        GroupDivider()
+        ChoiceSettingRow(
+            title = "Density",
+            value = appearance.density,
+            options = listOf("Compact", "Standard", "Roomy"),
+            selected = appearance.density,
+            onSelect = { onAppearanceChange(appearance.copy(density = it)) },
+        )
+        Spacer(Modifier.height(12.dp))
+        }
+        SettingsGroupCard("Cards, icons & looks") {
         ChoiceSettingRow(
             title = "Account cards",
             value = appearance.cardStyle,
@@ -2088,6 +2208,7 @@ private fun AppearanceSettingsPage(
             onSelect = { onAppearanceChange(appearance.copy(cardStyle = it)) },
         )
         Spacer(Modifier.height(12.dp))
+        GroupDivider()
         ChoiceSettingRow(
             title = "App icon",
             value = appearance.iconVariant,
@@ -2096,6 +2217,7 @@ private fun AppearanceSettingsPage(
             onSelect = { onAppearanceChange(appearance.copy(iconVariant = it)) },
         )
         Spacer(Modifier.height(12.dp))
+        GroupDivider()
         ChoiceSettingRow(
             title = "Look",
             value = appearance.look,
@@ -2103,6 +2225,7 @@ private fun AppearanceSettingsPage(
             selected = appearance.look,
             onSelect = { onAppearanceChange(appearance.copy(look = it)) },
         )
+        }
         Spacer(Modifier.height(110.dp))
     }
 }
@@ -2431,6 +2554,7 @@ private fun BehaviourSettingsPage(
         TextButton(onClick = onBack) { Text("\u2190 Settings", maxLines = 1, overflow = TextOverflow.Ellipsis) }
         Text("Behaviour & reliability", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(16.dp))
+        SettingsGroupCard("Copy & feedback") {
         var clearSecs by remember { mutableStateOf(clipboardClearSeconds(context)) }
         ChoiceSettingRow(
             title = "Clipboard auto-clear",
@@ -2445,10 +2569,11 @@ private fun BehaviourSettingsPage(
             },
         )
         Spacer(Modifier.height(14.dp))
+        GroupDivider()
         var hapticsOn by remember {
             mutableStateOf(context.getSharedPreferences("ui_prefs", android.content.Context.MODE_PRIVATE).getBoolean("haptics", true))
         }
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f)).border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(20.dp)).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Haptic feedback", style = MaterialTheme.typography.titleSmall)
                 Text("Vibrate on copy actions", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -2463,10 +2588,11 @@ private fun BehaviourSettingsPage(
             )
         }
         Spacer(Modifier.height(10.dp))
+        GroupDivider()
         var minimizeOnCopy by remember {
             mutableStateOf(context.getSharedPreferences("ui_prefs", android.content.Context.MODE_PRIVATE).getBoolean("minimize_on_copy", false))
         }
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f)).border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(20.dp)).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Minimise on copy", style = MaterialTheme.typography.titleSmall)
                 Text("After copying a token or code, jump to the home screen so you can paste into your player", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -2481,26 +2607,30 @@ private fun BehaviourSettingsPage(
             )
         }
         Spacer(Modifier.height(16.dp))
-        ChoiceSettingRow(
-            title = "Navigation bar",
-            value = mapOf("Floating" to "Echo pill", "Docked" to "Docked bar")[appearance.navStyle] ?: "Echo pill",
-            options = listOf("Echo pill", "Docked bar"),
-            selected = mapOf("Floating" to "Echo pill", "Docked" to "Docked bar")[appearance.navStyle] ?: "Echo pill",
-            onSelect = { label -> onAppearanceChange(appearance.copy(navStyle = mapOf("Echo pill" to "Floating", "Docked bar" to "Docked")[label] ?: "Floating")) },
-        )
-        Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f)).border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(20.dp)).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Slim bar (icons only)", style = MaterialTheme.typography.titleSmall)
-                Text("Docked bar only", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            androidx.compose.material3.Switch(
-                checked = appearance.navSlim,
-                onCheckedChange = { onAppearanceChange(appearance.copy(navSlim = it)) },
-            )
         }
+        SettingsGroupCard("Floating island") {
+
+        GroupDivider()
+        Box(Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) {
+            Column {
+        Text(
+            "On iQOO/Vivo/Oppo/Xiaomi, also allow Autostart, background pop-ups and unrestricted battery in system settings \u2014 otherwise Android kills the floating pill.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(6.dp))
+        TextButton(
+            onClick = {
+                runCatching {
+                    context.startActivity(
+                        Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                            .setData(Uri.parse("package:${context.packageName}")),
+                    )
+                }
+            },
+        ) { Text("Open app settings", maxLines = 1, overflow = TextOverflow.Ellipsis) }
         Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f)).border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(20.dp)).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Island over other apps", style = MaterialTheme.typography.titleSmall)
                 Text("Floating pill on copy/validate, Origin-Island style. Needs overlay permission.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -2520,7 +2650,32 @@ private fun BehaviourSettingsPage(
             )
         }
         Spacer(Modifier.height(14.dp))
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f)).border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(20.dp)).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            }
+        }
+        }
+        SettingsGroupCard("Navigation & motion") {
+        ChoiceSettingRow(
+            title = "Navigation bar",
+            value = mapOf("Floating" to "Echo pill", "Docked" to "Docked bar")[appearance.navStyle] ?: "Echo pill",
+            options = listOf("Echo pill", "Docked bar"),
+            selected = mapOf("Floating" to "Echo pill", "Docked" to "Docked bar")[appearance.navStyle] ?: "Echo pill",
+            onSelect = { label -> onAppearanceChange(appearance.copy(navStyle = mapOf("Echo pill" to "Floating", "Docked bar" to "Docked")[label] ?: "Floating")) },
+        )
+        Spacer(Modifier.height(10.dp))
+        GroupDivider()
+        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Slim bar (icons only)", style = MaterialTheme.typography.titleSmall)
+                Text("Docked bar only", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            androidx.compose.material3.Switch(
+                checked = appearance.navSlim,
+                onCheckedChange = { onAppearanceChange(appearance.copy(navSlim = it)) },
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        GroupDivider()
+        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Reduce motion", style = MaterialTheme.typography.titleSmall)
                 Text("Fade-only transitions, no sliding", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -2528,6 +2683,8 @@ private fun BehaviourSettingsPage(
             androidx.compose.material3.Switch(checked = appearance.reduceMotion, onCheckedChange = { onAppearanceChange(appearance.copy(reduceMotion = it)) })
         }
         Spacer(Modifier.height(18.dp))
+        }
+        SettingsGroupCard("Shizuku & battery") {
         Text("Shizuku (optional)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(4.dp))
         Text(
@@ -2566,11 +2723,7 @@ private fun BehaviourSettingsPage(
             Text(shizukuMsg, style = MaterialTheme.typography.bodySmall)
         }
         Spacer(Modifier.height(20.dp))
-        HelpSection("One sign-in, many accounts", "Sign in once per Google account inside Cookie Vault's browser. Each login is stored independently and encrypted on this device. Your home-screen widget is bound to one account and copies that account's token on tap.")
-        HelpSection("Pasting from desktop", "In Chrome/Firefox on music.youtube.com, open DevTools → Network, reload, click a request to youtubei/v1, and copy its Cookie header — or use a cookie-editor export (JSON) or cookies.txt. Cookie Vault accepts all three, plus Metrolist's ***INNERTUBE COOKIE*** token format.")
-        HelpSection("Will my login last forever?", "Honestly: no credential lasts forever. Google rotates session cookies and there is no refresh API. Cookie Vault re-checks every account every 6 hours, warns you before (not after) it matters, and re-sign-in takes under a minute. __Secure-3PAPISID cookies tend to survive longest.")
-        HelpSection("Where do the copies go?", "Metrolist, Prism, BitChord and LastWave all accept the same token text under their account / token-login screens. Cookie Vault only copies on your tap, and clears the clipboard after 60 seconds.")
-        HelpSection("Privacy", "No server, no analytics, no tracking. The vault is AES-256-GCM sealed with a device Keystore key and excluded from backups. Removing an account deletes its credentials here — sign out on Google too if you want the session fully revoked.")
+        GroupDivider()
         Text("Battery & keep-alive checks", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(6.dp))
         Text(
@@ -2589,6 +2742,12 @@ private fun BehaviourSettingsPage(
                 }
             },
         ) { Text("Allow background runs", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+        HelpSection("One sign-in, many accounts", "Sign in once per Google account inside Cookie Vault's browser. Each login is stored independently and encrypted on this device. Your home-screen widget is bound to one account and copies that account's token on tap.")
+        HelpSection("Pasting from desktop", "In Chrome/Firefox on music.youtube.com, open DevTools → Network, reload, click a request to youtubei/v1, and copy its Cookie header — or use a cookie-editor export (JSON) or cookies.txt. Cookie Vault accepts all three, plus Metrolist's ***INNERTUBE COOKIE*** token format.")
+        HelpSection("Will my login last forever?", "Honestly: no credential lasts forever. Google rotates session cookies and there is no refresh API. Cookie Vault re-checks every account every 6 hours, warns you before (not after) it matters, and re-sign-in takes under a minute. __Secure-3PAPISID cookies tend to survive longest.")
+        HelpSection("Where do the copies go?", "Metrolist, Prism, BitChord and LastWave all accept the same token text under their account / token-login screens. Cookie Vault only copies on your tap, and clears the clipboard after 60 seconds.")
+        HelpSection("Privacy", "No server, no analytics, no tracking. The vault is AES-256-GCM sealed with a device Keystore key and excluded from backups. Removing an account deletes its credentials here — sign out on Google too if you want the session fully revoked.")
         Spacer(Modifier.height(110.dp))
     }
 }
