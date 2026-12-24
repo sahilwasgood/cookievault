@@ -1,0 +1,7 @@
+name = "cookievault-relay"
+main = "worker.ts"
+compatibility_date = "2024-11-01"
+
+[[kv_namespaces]]
+binding = "KV"
+id = "31f0ea93e8cf40a8a0988bec9ef0ea07"
