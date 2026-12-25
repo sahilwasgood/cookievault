@@ -79,6 +79,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight as W800
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
@@ -140,6 +143,7 @@ import com.cookievault.app.ui.AppearanceState
 import com.cookievault.app.ui.IconSwitcher
 import com.cookievault.app.ui.Looks
 import com.cookievault.app.ui.Glass
+import com.cookievault.app.ui.GlassBlur.blurCompat
 import com.cookievault.app.ui.LocalAppTokens
 import com.cookievault.app.ui.AppTokens
 import kotlinx.coroutines.Dispatchers
@@ -427,6 +431,13 @@ private fun FloatingNavBar(
         Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
         contentAlignment = Alignment.BottomCenter,
     ) {
+        // Real backdrop blur makes the capsule read as glass over content (API 31+).
+        Box(
+            Modifier.widthIn(max = 480.dp).height(56.dp)
+                .blurCompat()
+                .clip(CircleShape)
+                .background(container.copy(alpha = container.alpha * 0.55f)),
+        )
         Surface(
             shape = CircleShape,
             color = container,
@@ -511,7 +522,7 @@ private fun FloatingNavBar(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.animation.ExperimentalSharedTransitionApi::class)
 @Composable
 private fun CookieVaultRoot(
     appearance: AppearanceState,
@@ -686,6 +697,11 @@ private fun CookieVaultRoot(
                     if (appearance.reduceMotion) {
                         fadeIn(androidx.compose.animation.core.tween(120)) togetherWith
                             fadeOut(androidx.compose.animation.core.tween(120))
+                    } else if (targetState is Sheet.Detail) {
+                        (fadeIn(androidx.compose.animation.core.tween(220)) +
+                            scaleIn(initialScale = 0.96f, animationSpec = androidx.compose.animation.core.tween(220)) +
+                            slideInVertically(initialOffsetY = { it / 6 }, animationSpec = androidx.compose.animation.core.tween(220))) togetherWith
+                            (fadeOut(androidx.compose.animation.core.tween(160)) + scaleOut(targetScale = 0.98f))
                     } else {
                         (fadeIn() + slideInHorizontally { it / 3 }) togetherWith
                             (fadeOut() + slideOutHorizontally { -it / 3 })
@@ -807,9 +823,17 @@ private fun CookieVaultRoot(
             // variant lives in IslandOverlay and is toggled in Settings).
             androidx.compose.animation.AnimatedVisibility(
                 visible = islandText != null,
-                enter = androidx.compose.animation.scaleIn(
-                    animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.72f, stiffness = 320f),
-                ) + androidx.compose.animation.fadeIn(),
+                enter = (androidx.compose.animation.scaleIn(
+                    animationSpec = androidx.compose.animation.core.spring(
+                        dampingRatio = 0.62f, stiffness = 320f,
+                    ),
+                    initialScale = 0.6f,
+                ) + androidx.compose.animation.slideInVertically(
+                    initialOffsetY = { -it / 2 },
+                    animationSpec = androidx.compose.animation.core.spring(
+                        dampingRatio = 0.8f, stiffness = 320f,
+                    ),
+                ) + androidx.compose.animation.fadeIn()),
                 exit = androidx.compose.animation.scaleOut(
                     animationSpec = androidx.compose.animation.core.tween(160),
                 ) + androidx.compose.animation.fadeOut(
@@ -945,6 +969,7 @@ private fun AccountsScreen(
             ) {
                 Box(
                     Modifier.fillMaxWidth().height(96.dp)
+
                         .then(
                             if (cardStyle == "Flat") {
                                 Modifier.background(MaterialTheme.colorScheme.primaryContainer)
@@ -1099,6 +1124,7 @@ private fun AccountDetailScreen(
         TextButton(onClick = onBack) { Text("← Accounts", maxLines = 1, overflow = TextOverflow.Ellipsis) }
         Box(
             Modifier.fillMaxWidth().height(176.dp).clip(RoundedCornerShape(28.dp))
+
                 .background(Brush.linearGradient(listOf(Color.hsv(hue, 0.62f, 0.46f), Color.hsv((hue + 70f) % 360f, 0.62f, 0.40f)))),
         ) {
             Box(

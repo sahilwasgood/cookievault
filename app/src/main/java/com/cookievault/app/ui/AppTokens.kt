@@ -41,6 +41,16 @@ data class AppTokens(
     val blurRadius: Float = 18f,
 )
 
+/** Strict type scale (sp-based, scaled by density/font prefs at the root). */
+object AppType {
+    const val DISPLAY = 34f
+    const val HEADLINE = 28f
+    const val TITLE_L = 20f
+    const val TITLE = 16f
+    const val BODY = 14f
+    const val LABEL = 12f
+}
+
 val LocalAppTokens = staticCompositionLocalOf { AppTokens() }
 
 object Glass {

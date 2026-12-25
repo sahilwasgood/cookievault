@@ -28,6 +28,7 @@
     </queries>
 
     <application
+        android:enableOnBackInvokedCallback="true"
         android:name=".CookieVaultApp"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
