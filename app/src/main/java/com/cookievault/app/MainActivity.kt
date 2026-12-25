@@ -421,7 +421,8 @@ private fun FloatingNavBar(
     // pill, hairline border, only the selected tab shows its label, and the
     // indicator slides on a spring. Sits above the system navigation bar.
     val dark = androidx.compose.foundation.isSystemInDarkTheme()
-    val container = if (pureBlack && dark) Color.Black else MaterialTheme.colorScheme.surfaceContainerHigh
+    val container = if (pureBlack && dark) Color.Black
+        else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f)
     Box(
         Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
         contentAlignment = Alignment.BottomCenter,
@@ -432,7 +433,7 @@ private fun FloatingNavBar(
             shadowElevation = 10.dp,
             tonalElevation = 4.dp,
             border = androidx.compose.foundation.BorderStroke(
-                1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
+                1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f),
             ),
             modifier = Modifier.widthIn(max = 480.dp),
         ) {
@@ -520,31 +521,7 @@ private fun CookieVaultRoot(
     val crypto = remember { CryptoVault(context.applicationContext) }
     var vaultState by remember { mutableStateOf(crypto.load()) }
     var sheet by remember { mutableStateOf<Sheet>(Sheet.Accounts) }
-    val detectedClient = remember {
-        val pm = context.packageManager
-        fun installed(pkg: String): Boolean =
-            runCatching { pm.getPackageInfo(pkg, 0) }.isSuccess ||
-                pm.getLaunchIntentForPackage(pkg) != null ||
-                pm.queryIntentActivities(
-                    Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(pkg), 0,
-                ).isNotEmpty()
-        listOf(
-            "Metrolist" to listOf("com.metrolist.music"),
-            "Prism" to listOf("com.prism.music", "com.prism.music.dev"),
-            "LastWave" to listOf("com.lastwave.app"),
-            "Echo" to listOf("echo.music.iad1tya"),
-            "ArchiveTune" to listOf("moe.rukamori.archivetune"),
-            "SimpMusic" to listOf("com.maxrave.simpmusic"),
-            "vivi" to listOf("com.vivi.vivimusic"),
-            "Convx" to listOf("com.convx.music"),
-            "Muzza" to listOf("com.maloy.muzza"),
-            "Flow" to listOf("io.github.aedev.flow"),
-            "BitChord" to listOf("com.music.bitchord"),
-            "Mochy" to listOf("com.mochy.mochymusic"),
-            "InnerTune" to listOf("com.zionhuang.music"),
-        ).firstOrNull { (_, pkgs) -> pkgs.any { installed(it) } }?.first
-    }
-    var pasteTargetApp by remember { mutableStateOf(detectedClient ?: "Generic") }
+    var pasteTargetApp by remember { mutableStateOf("Generic") }
     var islandText by remember { mutableStateOf<String?>(null) }
     fun showIsland(message: String) { islandText = message }
     androidx.compose.runtime.LaunchedEffect(islandText) {
@@ -718,7 +695,6 @@ private fun CookieVaultRoot(
             ) { current ->
             when (val currentSheet = current) {
                 Sheet.Accounts -> AccountsScreen(
-                    detectedClient = detectedClient,
                     cardStyle = appearance.cardStyle,
                     vault = vaultState,
                     onSelect = { sheet = Sheet.Detail(it) },
@@ -753,7 +729,6 @@ private fun CookieVaultRoot(
                 )
                 Sheet.AddMethod -> AddMethodScreen(
                     selectedPlayer = pasteTargetApp,
-                    detectedClient = detectedClient,
                     onPlayerSelected = { pasteTargetApp = it },
                     onWeb = { clearGoogleCookies(); sheet = Sheet.AddWeb },
                     onPaste = { sheet = Sheet.AddPaste },
@@ -787,7 +762,6 @@ private fun CookieVaultRoot(
                 )
                 Sheet.Settings -> SettingsScreen(
                     previewAccount = vaultState.accounts.firstOrNull(),
-                    detectedClient = detectedClient,
                     keysSummary = listOf(vaultState.scrobble.listenBrainzToken, vaultState.scrobble.lastFmSession, vaultState.scrobble.spotifyAccessToken, vaultState.scrobble.discordToken).count { it.isNotBlank() }.let { "$it of 4 connected" },
                     appearance = appearance,
                     onAppearanceChange = onAppearanceChange,
@@ -879,7 +853,6 @@ private fun StatusChip(status: AccountStatus) {
 
 @Composable
 private fun AccountsScreen(
-    detectedClient: String? = null,
     vault: Vault,
     onSelect: (String) -> Unit,
     onAdd: () -> Unit,
@@ -940,7 +913,7 @@ private fun AccountsScreen(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "${vault.accounts.size} account${if (vault.accounts.size == 1) "" else "s"} \u00b7 $validCount valid" +
-                    (if (detectedClient != null) " \u00b7 $detectedClient detected" else "") +
+                    "" +
                     " \u2014 tap a card to copy its token.",
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodyMedium,
@@ -971,7 +944,7 @@ private fun AccountsScreen(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Box(
-                    Modifier.fillMaxWidth().height(80.dp)
+                    Modifier.fillMaxWidth().height(96.dp)
                         .then(
                             if (cardStyle == "Flat") {
                                 Modifier.background(MaterialTheme.colorScheme.primaryContainer)
@@ -1029,7 +1002,7 @@ private fun AccountsScreen(
                             onClick = { onQuickCopy(account) },
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             shape = CircleShape,
-                        ) { Text(if (detectedClient != null) "Copy for $detectedClient" else "Copy token", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        ) { Text("Copy token", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         FilledTonalButton(
                             onClick = { onValidate(account) },
                             modifier = Modifier.heightIn(min = 48.dp),
@@ -1125,11 +1098,18 @@ private fun AccountDetailScreen(
     ) {
         TextButton(onClick = onBack) { Text("← Accounts", maxLines = 1, overflow = TextOverflow.Ellipsis) }
         Box(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
-                .background(Brush.linearGradient(listOf(Color.hsv(hue, 0.6f, 0.42f), Color.hsv((hue + 70f) % 360f, 0.6f, 0.42f))))
-                .padding(22.dp),
+            Modifier.fillMaxWidth().height(176.dp).clip(RoundedCornerShape(28.dp))
+                .background(Brush.linearGradient(listOf(Color.hsv(hue, 0.62f, 0.46f), Color.hsv((hue + 70f) % 360f, 0.62f, 0.40f)))),
         ) {
-            Column {
+            Box(
+                Modifier.size(150.dp).align(Alignment.BottomEnd)
+                    .graphicsLayer { translationX = 40.dp.toPx(); translationY = 50.dp.toPx() }
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.16f)),
+            )
+            Column(Modifier.align(Alignment.BottomStart).padding(22.dp)) {
+                Text(account.initials, style = MaterialTheme.typography.displaySmall, color = Color.White.copy(alpha = 0.9f), fontWeight = FontWeight.Black, maxLines = 1)
+                Spacer(Modifier.height(4.dp))
                 Text(account.displayName, style = MaterialTheme.typography.headlineSmall, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(account.email.ifBlank { account.handle }, color = Color.White.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(10.dp))
@@ -1385,7 +1365,6 @@ private fun copySourceInstructions(player: String): String = when (player) {
 private fun AddMethodScreen(
     selectedPlayer: String = "Generic",
     onPlayerSelected: (String) -> Unit = {},
-    detectedClient: String? = null,
     onWeb: () -> Unit, onPaste: () -> Unit, onBack: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
@@ -1400,8 +1379,7 @@ private fun AddMethodScreen(
         Text("Which music player do you use?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(4.dp))
         Text(
-            if (detectedClient != null) "We found $detectedClient on this phone \u2014 it's pre-selected below."
-            else "Pick your player and we'll tailor the copy steps and labels for it.",
+            "Pick your player and we'll tailor the steps for it.\nWe never read other apps' data.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -1913,7 +1891,6 @@ private fun SettingsNavRow(
 @Composable
 private fun SettingsScreen(
     previewAccount: GoogleAccount? = null,
-    detectedClient: String? = null,
     keysSummary: String = "",
     appearance: AppearanceState,
     onAppearanceChange: (AppearanceState) -> Unit,
@@ -2008,7 +1985,7 @@ private fun SettingsScreen(
             }
             Row(Modifier.padding(horizontal = 18.dp).padding(bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {}, modifier = Modifier.weight(1f)) {
-                    Text(if (detectedClient != null) "Copy for $detectedClient" else "Copy token", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Copy token", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 FilledTonalButton(onClick = {}) { Icon(Icons.Filled.Refresh, contentDescription = null) }
             }
