@@ -139,6 +139,9 @@ import com.cookievault.app.shizuku.ShizukuHelper
 import com.cookievault.app.ui.AppearanceState
 import com.cookievault.app.ui.IconSwitcher
 import com.cookievault.app.ui.Looks
+import com.cookievault.app.ui.Glass
+import com.cookievault.app.ui.LocalAppTokens
+import com.cookievault.app.ui.AppTokens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -312,6 +315,11 @@ class MainActivity : ComponentActivity() {
             val density = LocalDensity.current
             CompositionLocalProvider(
                 LocalDensity provides Density(density.density * appearance.densityFactor, appearance.fontScale),
+                LocalAppTokens provides AppTokens(
+                    cornerCard = 24f * appearance.cornerFactor,
+                    cornerRow = 20f * appearance.cornerFactor,
+                    cornerSheet = 28f * appearance.cornerFactor,
+                ),
             ) {
                 MaterialTheme(
                     colorScheme = Looks.scheme(this, appearance.look, dark, appearance.accentHex, appearance.pureBlack, appearance.dynamicColor),
@@ -682,6 +690,19 @@ private fun CookieVaultRoot(
         },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
+            // Liquid-glass backdrop: soft primary/tertiary glows the translucent glass cards sit on.
+            Box(
+                Modifier.size(420.dp).align(Alignment.TopEnd)
+                    .graphicsLayer { translationX = 140.dp.toPx(); translationY = -120.dp.toPx() }
+                    .clip(CircleShape)
+                    .background(Brush.radialGradient(listOf(MaterialTheme.colorScheme.primary.copy(alpha = 0.55f), Color.Transparent))),
+            )
+            Box(
+                Modifier.size(380.dp).align(Alignment.BottomStart)
+                    .graphicsLayer { translationX = -120.dp.toPx(); translationY = 100.dp.toPx() }
+                    .clip(CircleShape)
+                    .background(Brush.radialGradient(listOf(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f), Color.Transparent))),
+            )
             AnimatedContent(
                 targetState = sheet,
                 transitionSpec = {
@@ -1758,6 +1779,11 @@ private fun KeysScreen(
     }
 }
 
+
+@Composable
+private fun Modifier.thenGlassCard(): Modifier =
+    with(Glass) { glassCard(RoundedCornerShape(LocalAppTokens.current.cornerCard.dp)) }
+
 @Composable
 private fun SettingsGroupCard(title: String, content: @Composable () -> Unit) {
     Text(
@@ -1770,9 +1796,7 @@ private fun SettingsGroupCard(title: String, content: @Composable () -> Unit) {
         overflow = TextOverflow.Ellipsis,
     )
     Box(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f))
-            .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(24.dp)),
+        Modifier.fillMaxWidth().thenGlassCard(),
     ) {
         Column { content() }
     }
@@ -1783,7 +1807,7 @@ private fun SettingsGroupCard(title: String, content: @Composable () -> Unit) {
 private fun GroupDivider() {
     androidx.compose.material3.HorizontalDivider(
         modifier = Modifier.padding(start = 18.dp),
-        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+        color = Glass.hairline(),
     )
 }
 
@@ -1997,9 +2021,7 @@ private fun SettingsScreen(
             Text("Nothing matches \u201c$query\u201d.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
             Box(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f))
-                    .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(28.dp)),
+                Modifier.fillMaxWidth().thenGlassCard(),
             ) {
                 Column {
                     visible.forEachIndexed { idx, e ->
@@ -2380,9 +2402,8 @@ private fun SyncSettingsPage(
         Text("Sync devices", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(16.dp))
         Box(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f))
-                .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(28.dp))
+            Modifier.fillMaxWidth()
+                .thenGlassCard()
                 .padding(18.dp),
         ) {
             Column {
@@ -2503,9 +2524,8 @@ private fun SyncSettingsPage(
         }
         Spacer(Modifier.height(16.dp))
         Box(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f))
-                .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(28.dp))
+            Modifier.fillMaxWidth()
+                .thenGlassCard()
                 .padding(18.dp),
         ) {
             Column {
